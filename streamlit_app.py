@@ -225,36 +225,29 @@ def render_tasks_table(tasks: list):
             db_html += f'<div style="font-size:11px;color:#475569;font-style:italic;">{esc(t["db_notes"])}</div>'
 
         rows_html.append(
-            f"""
-            <tr>
-              <td style="font-family:monospace;font-size:12px;">#{t['id']}<br><span style="color:#64748b;">({esc(t['reporting_month'])})</span></td>
-              <td style="font-weight:600;">{esc(t['city_id'])}</td>
-              <td><div style="font-weight:600;">{esc(t['city_name'])}, {esc(t['state'])}</div><div style="font-size:11px;color:#64748b;">Overlay: {esc(t['overlay_status'] or 'No/NA')}</div></td>
-              <td style="font-size:12px;">{esc(str(t['latest_modified_date'] or '—'))}</td>
-              <td>{status_pill_html(t)}{note_html}</td>
-              <td>{int(t['city_zones'] or 0)} / {int(t['applied_zones'] or 0)} / <strong>{int(t['zones_covered'] or 0)}</strong></td>
-              <td>{esc(t['data_assignee_name'] or '—')}</td>
-              <td>{esc(t['qa_assignee_name'] or '—')}</td>
-              <td>{db_html}</td>
-            </tr>
-            """
+            f'<tr>'
+            f'<td style="font-family:monospace;font-size:12px;">#{t["id"]}<br><span style="color:#64748b;">({esc(t["reporting_month"])})</span></td>'
+            f'<td style="font-weight:600;">{esc(t["city_id"])}</td>'
+            f'<td><div style="font-weight:600;">{esc(t["city_name"])}, {esc(t["state"])}</div><div style="font-size:11px;color:#64748b;">Overlay: {esc(t["overlay_status"] or "No/NA")}</div></td>'
+            f'<td style="font-size:12px;">{esc(str(t["latest_modified_date"] or "—"))}</td>'
+            f'<td>{status_pill_html(t)}{note_html}</td>'
+            f'<td>{int(t["city_zones"] or 0)} / {int(t["applied_zones"] or 0)} / <strong>{int(t["zones_covered"] or 0)}</strong></td>'
+            f'<td>{esc(t["data_assignee_name"] or "—")}</td>'
+            f'<td>{esc(t["qa_assignee_name"] or "—")}</td>'
+            f'<td>{db_html}</td>'
+            f'</tr>'
         )
-    st.markdown(
-        f"""
-        <div class="zw-card" style="overflow-x:auto;">
-          <table class="zw-table">
-            <thead>
-              <tr>
-                <th>Task / Month</th><th>City ID</th><th>City / State</th><th>Sheet Modified</th>
-                <th>Stage</th><th>Zones (City/App/Total)</th><th>Data Assignee</th><th>QA Assignee</th><th>DB Updated</th>
-              </tr>
-            </thead>
-            <tbody>{''.join(rows_html)}</tbody>
-          </table>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    table_html = (
+        '<div class="zw-card" style="overflow-x:auto;">'
+        '<table class="zw-table">'
+        '<thead><tr>'
+        '<th>Task / Month</th><th>City ID</th><th>City / State</th><th>Sheet Modified</th>'
+        '<th>Stage</th><th>Zones (City/App/Total)</th><th>Data Assignee</th><th>QA Assignee</th><th>DB Updated</th>'
+        '</tr></thead>'
+        f'<tbody>{"".join(rows_html)}</tbody>'
+        '</table></div>'
     )
+    st.markdown(table_html, unsafe_allow_html=True)
 
 
 def render_login():

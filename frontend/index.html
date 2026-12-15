@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zoning Data Workflow Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/vendor-offline.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen">
+  <!-- Login Screen -->
+  <div id="login-view" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md p-8">
+      <div class="mb-6">
+        <span class="inline-block px-3 py-1 text-xs font-semibold rounded-full bg-slate-900 text-white mb-2">ZONING DATA WORKFLOW</span>
+        <h1 class="text-2xl font-bold text-slate-900">Sign In</h1>
+      </div>
+      <form id="login-form" autocomplete="off" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
+          <input id="login-email" type="email" required autocomplete="off"
+            class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Password</label>
+          <input id="login-password" type="password" required autocomplete="new-password"
+            class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+        </div>
+        <div id="login-error" class="hidden text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg p-2.5"></div>
+        <button type="submit" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg transition">
+          Sign In
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Dashboard -->
+  <div id="app-view" class="hidden min-h-screen flex flex-col">
+    <!-- Header -->
+    <header class="bg-slate-900 text-white shadow">
+      <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-2.5 h-7 bg-emerald-400 rounded-full"></div>
+          <div>
+            <h1 id="portal-title" class="text-lg font-bold tracking-wide">ZONING DATA WORKFLOW DASHBOARD</h1>
+            <p id="sheet-sync-banner" class="text-xs text-slate-300">Google Sheets Sync: Not synced yet</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <button id="btn-smart-upload" class="hidden px-3 py-1.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg">
+            Upload Updated Folder (Auto-Match)
+          </button>
+          <button id="btn-sync-sheets" class="hidden px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 rounded-lg">
+            Sync Google Sheet
+          </button>
+          <span id="user-badge" class="px-3 py-1 text-xs font-semibold bg-slate-800 border border-slate-700 rounded-full"></span>
+          <button id="btn-logout" class="px-3 py-1.5 text-xs font-semibold bg-slate-700 hover:bg-slate-600 rounded-lg">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-7xl w-full mx-auto px-4 py-6 space-y-6 flex-1">
+      <!-- Search & Global Filters -->
+      <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
+          <input id="filter-search" type="text" placeholder="Search by City ID or City Name..."
+            class="sm:col-span-2 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+          <select id="filter-period" class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="all_time">All Time</option>
+            <option value="current_month">Current Month</option>
+            <option value="previous_month">Previous Month</option>
+            <option value="custom">Specific Month</option>
+          </select>
+          <select id="filter-month" class="hidden px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"></select>
+          <select id="filter-state" class="px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">All States</option>
+          </select>
+          <select id="filter-data-assignee" class="hidden px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">All Data Staff</option>
+          </select>
+          <select id="filter-qa-assignee" class="hidden px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">All QA Leads</option>
+          </select>
+          <select id="filter-db-updated" class="hidden px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">DB Status: Any</option>
+            <option value="false">Pending DB Update</option>
+            <option value="true">Confirmed DB Updated</option>
+          </select>
+          <select id="filter-stale" class="hidden px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">Modified Date: Any</option>
+            <option value="30">Not modified in 30+ days</option>
+            <option value="60">Not modified in 60+ days</option>
+            <option value="90">Not modified in 90+ days</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- KPI Cards -->
+      <section class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3" id="kpi-grid"></section>
+
+      <!-- Navigation Tabs -->
+      <div id="nav-tabs" class="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+        <button data-tab="tracker" id="tab-tracker-btn" class="tab-btn px-4 py-2 text-sm font-semibold rounded-lg bg-slate-900 text-white">City Update Tracker</button>
+        <button data-tab="cities" id="tab-cities-btn" class="hidden tab-btn px-4 py-2 text-sm font-semibold rounded-lg bg-white text-slate-700 border border-slate-200">Master Cities (336)</button>
+        <div id="workload-tab-wrap" class="hidden relative inline-block">
+          <button type="button" data-tab="workload" id="tab-workload-btn" class="tab-btn px-4 py-2 text-sm font-semibold rounded-lg bg-white text-slate-700 border border-slate-200 inline-flex items-center gap-1.5">
+            <span>Team Workload</span>
+            <span class="text-xs">&#9662;</span>
+          </button>
+          <div id="workload-dropdown" class="hidden absolute left-0 mt-1 w-56 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1">
+            <button type="button" onclick="selectWorkloadTeam('data')" class="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">Data Team Workload</button>
+            <button type="button" onclick="selectWorkloadTeam('qa')" class="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">Team Lead / QA Workload</button>
+            <button type="button" onclick="selectWorkloadTeam('db')" class="w-full text-left px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">Database Team Progress</button>
+          </div>
+        </div>
+        <button data-tab="progress" id="tab-progress-btn" class="hidden tab-btn px-4 py-2 text-sm font-semibold rounded-lg bg-white text-slate-700 border border-slate-200">Progress Chart</button>
+        <button data-tab="admin" id="tab-admin-btn" class="hidden tab-btn px-4 py-2 text-sm font-semibold rounded-lg bg-white text-slate-700 border border-slate-200">
+          Imports
+        </button>
+      </div>
+
+      <!-- Tab: Tracker -->
+      <section id="tab-tracker" class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="tracker-heading" class="font-bold text-slate-800">Update Tasks</h2>
+          <span id="tracker-count" class="text-xs text-slate-500"></span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-4 py-3">Task / Month</th>
+                <th class="px-4 py-3">City ID</th>
+                <th class="px-4 py-3">City / State</th>
+                <th class="px-4 py-3">Sheet Modified</th>
+                <th class="px-4 py-3">Stage</th>
+                <th class="px-4 py-3">Data Assignee</th>
+                <th class="px-4 py-3">QA Assignee</th>
+                <th class="px-4 py-3">DB Updated</th>
+                <th class="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tracker-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab: Master Cities (Admin Only) -->
+      <section id="tab-cities" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="font-bold text-slate-800">Master City List</h2>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 cursor-pointer">
+              <input id="filter-no-active" type="checkbox" class="rounded border-slate-300" />
+              <span>No Active Task</span>
+            </label>
+            <select id="filter-overlay" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+              <option value="">Overlay: All</option>
+              <option value="Yes/Done">Overlay: Yes/Done</option>
+              <option value="Yes/Pending">Overlay: Yes/Pending</option>
+              <option value="No/NA">Overlay: No/NA</option>
+            </select>
+            <span id="cities-count" class="text-xs text-slate-500"></span>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <tr>
+                <th class="px-4 py-3 whitespace-nowrap">City ID</th>
+                <th class="px-4 py-3 whitespace-nowrap">City Name</th>
+                <th class="px-4 py-3 whitespace-nowrap">County</th>
+                <th class="px-4 py-3 whitespace-nowrap">State</th>
+                <th class="px-4 py-3 whitespace-nowrap">Overlay</th>
+                <th class="px-4 py-3 whitespace-nowrap">Latest Modified Date</th>
+                <th class="px-4 py-3 whitespace-nowrap">Current Stage</th>
+                <th class="px-4 py-3 whitespace-nowrap text-right">Total Tasks</th>
+              </tr>
+            </thead>
+            <tbody id="cities-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab: Team Workload (Admin Only) -->
+      <section id="tab-workload" class="hidden">
+        <div id="card-data-workload" class="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-bold text-slate-800">Data Team Workload</h2>
+            <button type="button" onclick="downloadTeamWorkloadExcel('data')" title="Download Data Team Progress (Excel CSV)"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-600">
+                <tr>
+                  <th class="px-4 py-2.5">Member</th>
+                  <th class="px-4 py-2.5">Assigned</th>
+                  <th class="px-4 py-2.5">In Process</th>
+                  <th class="px-4 py-2.5">At Hold</th>
+                  <th class="px-4 py-2.5">In QA</th>
+                  <th class="px-4 py-2.5">Cities Done</th>
+                  <th class="px-4 py-2.5">City Zones</th>
+                  <th class="px-4 py-2.5">Applied Zones</th>
+                  <th class="px-4 py-2.5">Total Zones Covered</th>
+                  <th class="px-4 py-2.5">Accuracy (%)</th>
+                </tr>
+              </thead>
+              <tbody id="data-workload-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="card-qa-workload" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-bold text-slate-800">Team Lead / QA Workload</h2>
+            <button type="button" onclick="downloadTeamWorkloadExcel('qa')" title="Download QA Team Progress (Excel CSV)"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-600">
+                <tr>
+                  <th class="px-4 py-2.5">QA Lead</th>
+                  <th class="px-4 py-2.5">Assigned for QA</th>
+                  <th class="px-4 py-2.5">QA Approved</th>
+                  <th class="px-4 py-2.5">City Zones</th>
+                  <th class="px-4 py-2.5">Applied Zones</th>
+                  <th class="px-4 py-2.5">Total Zones Covered</th>
+                  <th class="px-4 py-2.5">Accuracy (%)</th>
+                </tr>
+              </thead>
+              <tbody id="qa-workload-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="card-db-workload" class="hidden bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-bold text-slate-800">Database Team Progress</h2>
+            <button type="button" onclick="downloadTeamWorkloadExcel('db')" title="Download Database Team Progress (Excel CSV)"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-600">
+                <tr>
+                  <th class="px-4 py-2.5">DB Member</th>
+                  <th class="px-4 py-2.5">Downloaded</th>
+                  <th class="px-4 py-2.5">DB Confirmed</th>
+                </tr>
+              </thead>
+              <tbody id="db-workload-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Progress Chart (Admin Only) -->
+      <section id="tab-progress" class="hidden bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-slate-200">
+          <div>
+            <h2 class="font-bold text-slate-800">Workflow Progress Chart</h2>
+            <p id="progress-period-subtitle" class="text-xs text-slate-600 mt-0.5">Scope: All Time</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-download-progress" type="button" class="px-3.5 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg">
+              Download Progress (CSV)
+            </button>
+            <button id="btn-download-pie" type="button" class="px-3.5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg">
+              Download Chart Image (PNG)
+            </button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          <div class="lg:col-span-7 h-80 flex items-center justify-center">
+            <canvas id="progress-pie-chart"></canvas>
+          </div>
+          <div class="lg:col-span-5 border border-slate-200 rounded-xl overflow-hidden">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
+                <tr>
+                  <th class="px-3 py-2.5">Workflow Stage</th>
+                  <th class="px-3 py-2.5 text-right">Tasks</th>
+                  <th class="px-3 py-2.5 text-right">Share</th>
+                </tr>
+              </thead>
+              <tbody id="pie-stage-summary" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab: Admin -->
+      <section id="tab-admin" class="hidden space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+            <h3 class="font-bold text-slate-800">1. Import Master Cities (336)</h3>
+            <p class="text-xs text-slate-500">CSV with City ID, City Name, County, State</p>
+            <input id="master-csv-file" type="file" accept=".csv" class="text-xs w-full" />
+            <button id="btn-upload-master" class="w-full py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg">Upload Master CSV</button>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+            <h3 class="font-bold text-slate-800">2. Upload Monthly Update CSV</h3>
+            <p class="text-xs text-slate-500">CSV with City ID, City Name, County, State (optional: Overlay)</p>
+            <input id="monthly-csv-month" type="month" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg" />
+            <input id="monthly-csv-file" type="file" accept=".csv" class="text-xs w-full" />
+            <button id="btn-upload-monthly" class="w-full py-2 text-xs font-semibold bg-red-600 text-white rounded-lg">Create Monthly Tasks</button>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+            <h3 class="font-bold text-slate-800">3. Upload Original SHP Folders</h3>
+            <p class="text-xs text-slate-500">Select a ZIP containing <code>STATE_CITY</code> subfolders (or select folder directly).</p>
+            <input id="shp-zip-file" type="file" accept=".zip" class="text-xs w-full" />
+            <input id="shp-folder-dir" type="file" webkitdirectory directory multiple class="text-xs w-full" />
+            <button id="btn-upload-shp" class="w-full py-2 text-xs font-semibold bg-purple-700 text-white rounded-lg">Scan &amp; Match SHP</button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-bold text-slate-800">Exceptions &amp; Review Queue</h3>
+            <button id="btn-refresh-exceptions" class="text-xs px-3 py-1 bg-slate-100 rounded-lg">Refresh</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-50 uppercase text-slate-600">
+                <tr>
+                  <th class="px-3 py-2">Source</th>
+                  <th class="px-3 py-2">Identifier</th>
+                  <th class="px-3 py-2">Reason</th>
+                  <th class="px-3 py-2">Created</th>
+                  <th class="px-3 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="exceptions-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <h3 class="font-bold text-slate-800">Google Sheets Integration Settings</h3>
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <input id="gs-sheet-id" type="text" placeholder="Google Sheet ID" class="px-3 py-2 text-xs border rounded-lg md:col-span-2" />
+            <input id="gs-tab-name" type="text" placeholder="Tab Name (Sheet1)" class="px-3 py-2 text-xs border rounded-lg" />
+            <input id="gs-interval" type="number" min="5" value="30" placeholder="Sync Interval (mins)" class="px-3 py-2 text-xs border rounded-lg" />
+          </div>
+          <button id="btn-save-gs" class="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg">Save Sheet Settings</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- City Details & Timeline Modal -->
+  <div id="city-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <h3 id="modal-city-title" class="text-lg font-bold">City Details</h3>
+          <p id="modal-city-meta" class="text-xs text-slate-300"></p>
+        </div>
+        <button id="btn-close-modal" class="text-slate-300 hover:text-white text-xl font-bold">&times;</button>
+      </div>
+      <div id="modal-city-body" class="p-6 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Smart Folder Upload & Multi-Task Selector Modal -->
+  <div id="upload-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 id="upload-modal-title" class="font-bold">Upload City Folder / ZIP</h3>
+        <button onclick="closeUploadModal()" class="text-slate-300 hover:text-white text-xl font-bold">&times;</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div id="upload-qa-return-banner" class="hidden rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900 space-y-1">
+          <div class="font-bold text-red-800">Returned by QA Team</div>
+          <div><span class="font-semibold">QA Comment:</span> <span id="upload-qa-return-comment"></span></div>
+          <div><span class="font-semibold">Data Team Accuracy:</span> <span id="upload-qa-return-accuracy"></span></div>
+        </div>
+        <p class="text-xs text-slate-600">Select either a <strong>folder</strong> (named <code>STATE_CITY</code>) or a <strong>.zip</strong> archive. Full folder structure and all files will be preserved.</p>
+        <div class="space-y-2">
+          <label class="block text-xs font-semibold text-slate-700">Option A: Select Folder directly</label>
+          <input id="modal-upload-dir" type="file" webkitdirectory directory multiple class="text-xs w-full border rounded p-2" />
+        </div>
+        <div class="space-y-2">
+          <label class="block text-xs font-semibold text-slate-700">Option B: Select .ZIP file</label>
+          <input id="modal-upload-zip" type="file" accept=".zip" class="text-xs w-full border rounded p-2" />
+        </div>
+        <div id="upload-zones-wrap" class="hidden border-t border-slate-200 pt-3">
+          <p class="text-xs font-semibold text-slate-700 mb-2">Zones Entry</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">City Zones</label>
+              <input id="upload-city-zones" type="number" min="0" value="0" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Applied Zones</label>
+              <input id="upload-applied-zones" type="number" min="0" value="0" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Total Zones</label>
+              <input id="upload-zones-covered" type="number" readonly value="0" class="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-100 font-semibold text-slate-800" />
+            </div>
+          </div>
+        </div>
+        <div id="modal-task-select-wrap" class="hidden space-y-1.5 bg-amber-50 border border-amber-200 rounded-lg p-3">
+          <label class="block text-xs font-bold text-amber-900">Multiple open tasks found — select the exact task:</label>
+          <select id="modal-task-select" class="w-full px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"></select>
+        </div>
+        <div id="modal-upload-error" class="hidden text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2"></div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button onclick="closeUploadModal()" class="px-4 py-2 text-xs font-semibold bg-slate-200 rounded-lg">Cancel</button>
+          <button id="btn-save-data-zones" type="button" class="hidden px-4 py-2 text-xs font-semibold border border-slate-300 text-slate-800 rounded-lg">Save Zones Only</button>
+          <button id="btn-confirm-upload" class="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg">Upload</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- QA Review Modal (Zones, Mistakes, Approve / Return) -->
+  <div id="qa-review-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 id="qa-modal-title" class="font-bold text-sm">QA Review</h3>
+        <button type="button" onclick="closeQAReviewModal()" class="text-slate-300 hover:text-white text-xl font-bold">&times;</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div id="qa-db-return-banner" class="hidden rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900 space-y-1">
+          <div class="font-bold text-red-800">Returned by Database Team</div>
+          <div><span class="font-semibold">DB Comment:</span> <span id="qa-db-return-comment"></span></div>
+          <div><span class="font-semibold">QA Accuracy:</span> <span id="qa-db-return-accuracy"></span></div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">City Zones</label>
+            <input id="qa-city-zones" type="number" readonly class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-100 text-slate-700" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Applied Zones</label>
+            <input id="qa-applied-zones" type="number" readonly class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-100 text-slate-700" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Total Zones</label>
+            <input id="qa-zones-covered" type="number" readonly class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-100 font-semibold text-slate-900" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Data Team Accuracy (%)</label>
+            <input id="qa-data-accuracy" type="number" min="0" max="100" step="0.1" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 mb-1">QA Comments</label>
+            <textarea id="qa-mistakes-notes" rows="2"
+              class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"></textarea>
+          </div>
+        </div>
+        <div class="border-t border-slate-200 pt-3 space-y-2">
+          <p class="text-xs font-semibold text-slate-700">QA-Approved Folder / ZIP</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="qa-upload-dir" type="file" webkitdirectory directory multiple class="text-xs w-full border rounded p-2" />
+            <input id="qa-upload-zip" type="file" accept=".zip" class="text-xs w-full border rounded p-2" />
+          </div>
+        </div>
+        <div id="qa-modal-error" class="hidden text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2"></div>
+        <div class="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeQAReviewModal()" class="px-3 py-2 text-xs font-semibold bg-slate-200 rounded-lg">Cancel</button>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-qa-save-accuracy" type="button" class="px-3 py-2 text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg">Save Accuracy</button>
+            <button id="btn-qa-return" type="button" class="px-3 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg">Return for Correction</button>
+            <button id="btn-qa-approve" type="button" class="px-3 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg">Approve</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Database Team Comment / QA Mistake Modal -->
+  <div id="db-comment-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 id="db-modal-title" class="font-bold text-sm">Database Comment / QA Mistake</h3>
+        <button type="button" onclick="closeDBCommentModal()" class="text-slate-300 hover:text-white text-xl font-bold">&times;</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label id="db-comment-label" class="block text-xs font-semibold text-slate-700 mb-1">Comment</label>
+          <textarea id="db-comment-notes" rows="3"
+            class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"></textarea>
+        </div>
+        <div id="db-qa-accuracy-wrap" class="hidden">
+          <label class="block text-xs font-semibold text-slate-700 mb-1">QA Team Accuracy (%)</label>
+          <input id="db-qa-accuracy" type="number" min="0" max="100" step="0.1" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+        </div>
+        <label id="db-mistake-wrap" class="hidden flex items-start gap-2.5 p-3 rounded-lg border border-red-200 bg-red-50/60 cursor-pointer">
+          <input id="db-is-qa-mistake" type="checkbox" class="mt-0.5 rounded border-red-300 text-red-600" />
+          <div>
+            <div class="text-xs font-bold text-red-800">Mark as QA Mistake</div>
+            <div class="text-[11px] text-red-700">Check this if an error was missed during QA (counts toward the assigned QA Lead's QA Mistakes).</div>
+          </div>
+        </label>
+        <div id="db-modal-error" class="hidden text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2"></div>
+        <div class="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeDBCommentModal()" class="px-3 py-2 text-xs font-semibold bg-slate-200 rounded-lg">Cancel</button>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-db-save-comment" type="button" class="hidden px-3 py-2 text-xs font-semibold border border-slate-300 text-slate-800 hover:bg-slate-50 rounded-lg">Save Comment</button>
+            <button id="btn-db-return-qa" type="button" class="hidden px-3 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg">Return to QA</button>
+            <button id="btn-db-confirm-submit" type="button" class="px-3 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg">Confirm DB Updated</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- City-Wise Errors & Comments Window Modal -->
+  <div id="errors-modal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h3 id="errors-modal-title" class="font-bold text-sm">City Errors &amp; Comments</h3>
+        <button type="button" onclick="closeErrorsModal()" class="text-slate-300 hover:text-white text-xl font-bold">&times;</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-4">
+        <div id="errors-list" class="space-y-2"></div>
+        <div id="errors-add-form" class="hidden border-t border-slate-200 pt-4 space-y-2">
+          <p class="text-xs font-bold text-slate-700">Log Error / Mistake Comment</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="error-target-role" class="px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white">
+              <option value="data_team">Data Team Error</option>
+              <option value="team_lead_qa">QA Team Error</option>
+            </select>
+            <input id="error-comment-input" type="text" class="sm:col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+          </div>
+          <div class="flex justify-end">
+            <button id="btn-add-error" type="button" class="px-3.5 py-1.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-lg">Add Error Note</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

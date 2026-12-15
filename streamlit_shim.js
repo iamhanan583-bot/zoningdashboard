@@ -239,8 +239,10 @@
           const latest = ct.sort((a, b) => b.id - a.id)[0] || null;
           return {
             ...c,
-            total_tasks: ct.length,
-            latest_task_status: latest ? (latest.db_updated ? "db_updated" : latest.is_on_hold ? "at_hold" : latest.status) : null,
+            total_tasks_count: ct.length,
+            current_status: latest ? latest.status : null,
+            is_on_hold: latest ? Boolean(latest.is_on_hold) : false,
+            db_updated: latest ? Boolean(latest.db_updated) : false,
           };
         }).filter((c) => {
           if (ovFilter && (c.overlay_status || "No/NA") !== ovFilter) return false;
@@ -523,6 +525,14 @@
           in_qa: tasks.filter((t) => t.status === "ready_for_qa").length,
           ready_for_db: tasks.filter((t) => t.status === "qa_completed" && !t.db_updated).length,
           db_updated: tasks.filter((t) => t.db_updated).length,
+          stage_monthly_required: tasks.filter((t) => t.status === "monthly_required").length,
+          stage_shp_received: tasks.filter((t) => t.status === "shp_received").length,
+          stage_assigned: tasks.filter((t) => t.status === "assigned" && !t.is_on_hold).length,
+          stage_in_process: tasks.filter((t) => t.status === "in_process" && !t.is_on_hold).length,
+          stage_at_hold: tasks.filter((t) => t.is_on_hold).length,
+          stage_ready_for_qa: tasks.filter((t) => t.status === "ready_for_qa").length,
+          stage_qa_completed_pending_db: tasks.filter((t) => t.status === "qa_completed" && !t.db_updated).length,
+          stage_db_updated: tasks.filter((t) => t.db_updated).length,
         };
 
         const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null);

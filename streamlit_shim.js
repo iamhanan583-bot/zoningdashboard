@@ -192,7 +192,7 @@
 
   window.fetch = async (input, init = {}) => {
     const urlStr = typeof input === "string" ? input : input.url;
-    const u = new URL(urlStr, window.location.origin);
+    const u = new URL(urlStr, "https://local.app");
     if (!u.pathname.startsWith("/api/")) {
       return origFetch(input, init);
     }

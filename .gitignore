@@ -1,18 +1,14 @@
-# Environment & Secrets
 backend/.env
 .env
 
-# Python Virtualenv & Caches
 backend/.venv/
 .venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Uploaded Storage & Temp Files
 storage/cities/*
 !storage/cities/.gitkeep
 
-# OS / Editor
 .DS_Store
 Thumbs.db

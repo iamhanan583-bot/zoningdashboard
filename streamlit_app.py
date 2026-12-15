@@ -5,12 +5,12 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+import bcrypt
 import matplotlib.pyplot as plt
 import pandas as pd
 import psycopg
 import streamlit as st
 from dotenv import load_dotenv
-from passlib.context import CryptContext
 from psycopg.rows import dict_row
 
 st.set_page_config(page_title="Zoning Data Workflow Dashboard", layout="wide")
@@ -19,8 +19,6 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / "backend" / ".env")
 STORAGE_DIR = Path(os.getenv("STORAGE_DIR", str(BASE_DIR / "storage")))
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-
-pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 STATUS_LABELS = {
     "monthly_required": "Monthly Update Required",
@@ -65,7 +63,7 @@ def authenticate(email: str, password: str):
         ).fetchone()
     if not user or not user["is_active"]:
         return None
-    if not pwd_ctx.verify(password, user["password_hash"]):
+    if not bcrypt.checkpw(password.encode("utf-8"), user["password_hash"].encode("utf-8")):
         return None
     return {k: user[k] for k in ("id", "name", "email", "role")}
 
@@ -87,10 +85,10 @@ def save_zip_record(conn, task_id: int, city_id: str, stage_type: str, filename:
     dest.write_bytes(raw_bytes)
     conn.execute(
         """
-        INSERT INTO task_files (task_id, stage_type, version_no, original_folder_name, zip_filename, zip_path, file_size_bytes, is_latest, uploaded_by)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE, %s)
+        INSERT INTO task_files (task_id, stage_type, version_no, original_folder_name, storage_path, file_size_bytes, is_latest, uploaded_by)
+        VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s)
         """,
-        (task_id, stage_type, version_no, Path(safe_name).stem, safe_name, str(dest), len(raw_bytes), uploaded_by),
+        (task_id, stage_type, version_no, Path(safe_name).stem, str(dest), len(raw_bytes), uploaded_by),
     )
 
 

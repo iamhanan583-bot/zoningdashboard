@@ -56,7 +56,7 @@
 
   function getAuthUserId(init) {
     const h = init?.headers || {};
-    const auth = h.Authorization || h.authorization || localStorage.getItem("zw_token") || "";
+    const auth = h.Authorization || h.authorization || sessionStorage.getItem("zoning_token") || "";
     const tok = String(auth).replace(/^Bearer\s+/i, "").trim();
     if (tok.startsWith("sb_user_")) return Number(tok.slice(8));
     return null;

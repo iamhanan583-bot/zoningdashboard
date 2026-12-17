@@ -1,5 +1,6 @@
 const API = "";
-let TOKEN = localStorage.getItem("zoning_token") || "";
+localStorage.removeItem("zoning_token");
+let TOKEN = sessionStorage.getItem("zoning_token") || "";
 let CURRENT_USER = null;
 let ASSIGNEES = { data_team: [], team_lead_qa: [] };
 let ACTIVE_TAB = "tracker";
@@ -64,6 +65,7 @@ function getStatusBadge(task) {
 function logout() {
   TOKEN = "";
   CURRENT_USER = null;
+  sessionStorage.removeItem("zoning_token");
   localStorage.removeItem("zoning_token");
   document.getElementById("app-view").classList.add("hidden");
   document.getElementById("login-view").classList.remove("hidden");
@@ -1613,7 +1615,7 @@ document.getElementById("login-form").onsubmit = async (e) => {
       }),
     });
     TOKEN = res.access_token;
-    localStorage.setItem("zoning_token", TOKEN);
+    sessionStorage.setItem("zoning_token", TOKEN);
     initApp();
   } catch (err) {
     errEl.textContent = err.message;

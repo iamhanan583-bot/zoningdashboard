@@ -184,6 +184,24 @@
           start = end;
         }
 
+        // Draw counts (and % on wider slices) directly on each pie slice
+        const lightColors = new Set(["#f59e0b", "#7dd3fc", "#fbbf24"]);
+        for (const s of this._slices) {
+          const span = s.end - s.start;
+          const mid = (s.start + s.end) / 2;
+          const r = (this._hoverIdx === s.index ? this._r + 4 : this._r) * 0.62;
+          const lx = this._cx + Math.cos(mid) * r;
+          const ly = this._cy + Math.sin(mid) * r;
+          const pct = Math.round((s.val / total) * 100);
+          const lbl = span >= 0.5 ? `${s.val} (${pct}%)` : `${s.val}`;
+          ctx.font = "bold 12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = lightColors.has((s.color || "").toLowerCase()) ? "#0f172a" : "#ffffff";
+          ctx.fillText(lbl, lx, ly);
+        }
+        ctx.textBaseline = "alphabetic";
+
         if (this._hoverIdx >= 0) {
           const s = this._slices.find((x) => x.index === this._hoverIdx);
           if (s) {

@@ -17,6 +17,7 @@ from ..schemas import (
     DBConfirmRequest,
     DBReturnQARequest,
     QAReturnRequest,
+    QAZonesUpdateRequest,
     TaskErrorCreateRequest,
 )
 from ..security import get_current_user, require_roles
@@ -373,17 +374,44 @@ def update_data_work_status(
 def update_data_zones(
     task_id: int,
     payload: DataZonesUpdateRequest,
-    user: dict = Depends(require_roles("admin", "data_team")),
+    user: dict = Depends(require_roles("admin")),
     conn: psycopg.Connection = Depends(get_db),
 ):
-    """Data Team enters City Zones and Applied Zones; Total Zones Covered is their sum."""
+    """Admin-only legacy endpoint; zones entry is handled by QA Team via /qa-zones."""
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    if user["role"] == "data_team" and task["data_assignee_id"] != user["id"]:
-        raise HTTPException(status_code=403, detail="Task is not assigned to you")
-
     total_covered = payload.city_zones + payload.applied_zones
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET city_zones = %s,
+            applied_zones = %s,
+            zones_covered = %s,
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (payload.city_zones, payload.applied_zones, total_covered, task_id),
+    ).fetchone()
+    return dict(updated)
+
+
+@router.patch("/{task_id}/qa-zones")
+def update_qa_zones(
+    task_id: int,
+    payload: QAZonesUpdateRequest,
+    user: dict = Depends(require_roles("admin", "team_lead_qa")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """QA Team enters City Zones, Applied Zones, and Total Coverage of Zones."""
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if user["role"] == "team_lead_qa" and task["qa_assignee_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task is not assigned to you for QA")
+
+    total_covered = payload.zones_covered if payload.zones_covered is not None else (payload.city_zones + payload.applied_zones)
     updated = conn.execute(
         """
         UPDATE update_tasks
@@ -402,7 +430,7 @@ def update_data_zones(
         task_id=task_id,
         city_id=task["city_id"],
         actor_id=user["id"],
-        event_type="data_zones_updated",
+        event_type="qa_zones_updated",
         metadata={
             "city_zones": payload.city_zones,
             "applied_zones": payload.applied_zones,
@@ -591,6 +619,9 @@ def update_task_accuracy(
 async def qa_approve_and_upload(
     task_id: int,
     file: UploadFile = File(...),
+    city_zones: int | None = Form(default=None),
+    applied_zones: int | None = Form(default=None),
+    zones_covered: int | None = Form(default=None),
     data_accuracy_pct: float | None = Form(default=None),
     mistakes_notes: str = Form(""),
     user: dict = Depends(require_roles("admin", "team_lead_qa")),
@@ -601,6 +632,10 @@ async def qa_approve_and_upload(
         raise HTTPException(status_code=404, detail="Task not found")
     if user["role"] == "team_lead_qa" and task["qa_assignee_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Task is not assigned to you for QA")
+
+    cz = city_zones if city_zones is not None else task["city_zones"]
+    az = applied_zones if applied_zones is not None else task["applied_zones"]
+    zc = zones_covered if zones_covered is not None else (cz + az if (city_zones is not None or applied_zones is not None) else task["zones_covered"])
 
     folder_name = (file.filename or f"qa_{task_id}").rsplit(".", 1)[0]
     zip_bytes = await file.read()
@@ -623,7 +658,7 @@ async def qa_approve_and_upload(
         INSERT INTO qa_reviews (task_id, task_file_id, qa_user_id, decision, city_zones, applied_zones, zones_covered, comments)
         VALUES (%s, %s, %s, 'approved', %s, %s, %s, %s)
         """,
-        (task_id, saved["id"], user["id"], task["city_zones"], task["applied_zones"], task["zones_covered"], clean_notes or "QA approved and final folder uploaded"),
+        (task_id, saved["id"], user["id"], cz, az, zc, clean_notes or "QA approved and final folder uploaded"),
     )
 
     # Mark any open errors on this task as resolved now that QA approved it
@@ -642,6 +677,9 @@ async def qa_approve_and_upload(
         SET status = 'qa_completed',
             qa_assignee_id = COALESCE(qa_assignee_id, %s),
             qa_completed_at = NOW(),
+            city_zones = %s,
+            applied_zones = %s,
+            zones_covered = %s,
             data_accuracy_pct = COALESCE(%s, data_accuracy_pct),
             qa_mistakes_notes = COALESCE(%s, qa_mistakes_notes),
             db_is_qa_mistake = FALSE,
@@ -649,7 +687,7 @@ async def qa_approve_and_upload(
         WHERE id = %s
         RETURNING *
         """,
-        (user["id"], data_accuracy_pct, clean_notes, task_id),
+        (user["id"], cz, az, zc, data_accuracy_pct, clean_notes, task_id),
     ).fetchone()
 
     log_event(
@@ -687,12 +725,16 @@ def qa_return_for_correction(
         (task_id,),
     ).fetchone()
 
+    cz = payload.city_zones if payload.city_zones is not None else task["city_zones"]
+    az = payload.applied_zones if payload.applied_zones is not None else task["applied_zones"]
+    zc = payload.zones_covered if payload.zones_covered is not None else (cz + az if (payload.city_zones is not None or payload.applied_zones is not None) else task["zones_covered"])
+
     conn.execute(
         """
         INSERT INTO qa_reviews (task_id, task_file_id, qa_user_id, decision, city_zones, applied_zones, zones_covered, comments)
         VALUES (%s, %s, %s, 'returned_for_correction', %s, %s, %s, %s)
         """,
-        (task_id, latest_sub["id"] if latest_sub else None, user["id"], task["city_zones"], task["applied_zones"], task["zones_covered"], payload.comments),
+        (task_id, latest_sub["id"] if latest_sub else None, user["id"], cz, az, zc, payload.comments),
     )
 
     conn.execute(
@@ -707,13 +749,16 @@ def qa_return_for_correction(
         """
         UPDATE update_tasks
         SET status = 'in_process',
+            city_zones = %s,
+            applied_zones = %s,
+            zones_covered = %s,
             qa_mistakes_notes = %s,
             data_accuracy_pct = COALESCE(%s, data_accuracy_pct),
             updated_at = NOW()
         WHERE id = %s
         RETURNING *
         """,
-        (payload.comments, payload.data_accuracy_pct, task_id),
+        (cz, az, zc, payload.comments, payload.data_accuracy_pct, task_id),
     ).fetchone()
 
     log_event(

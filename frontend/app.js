@@ -899,7 +899,7 @@ window.openQAReviewModal = (taskId) => {
   }
   document.getElementById("qa-city-zones").value = cz;
   document.getElementById("qa-applied-zones").value = az;
-  document.getElementById("qa-zones-covered").value = cz + az;
+  document.getElementById("qa-zones-covered").value = t?.zones_covered ?? (cz + az);
   document.getElementById("qa-data-accuracy").value = t?.data_accuracy_pct ?? "";
   document.getElementById("qa-mistakes-notes").value = "";
   document.getElementById("qa-upload-dir").value = "";
@@ -913,13 +913,47 @@ window.closeQAReviewModal = () => {
   ACTIVE_QA_TASK_ID = null;
 };
 
+function _syncQaZonesSum() {
+  const cz = Math.max(0, Number(document.getElementById("qa-city-zones").value || 0));
+  const az = Math.max(0, Number(document.getElementById("qa-applied-zones").value || 0));
+  document.getElementById("qa-zones-covered").value = cz + az;
+}
+document.getElementById("qa-city-zones").addEventListener("input", _syncQaZonesSum);
+document.getElementById("qa-applied-zones").addEventListener("input", _syncQaZonesSum);
+
 function _readQaReviewValues() {
   const accRaw = document.getElementById("qa-data-accuracy").value.trim();
   return {
+    city_zones: Math.max(0, Number(document.getElementById("qa-city-zones").value || 0)),
+    applied_zones: Math.max(0, Number(document.getElementById("qa-applied-zones").value || 0)),
+    zones_covered: Math.max(0, Number(document.getElementById("qa-zones-covered").value || 0)),
     data_accuracy_pct: accRaw === "" ? null : Math.min(100, Math.max(0, Number(accRaw))),
     qa_mistakes_notes: document.getElementById("qa-mistakes-notes").value.trim(),
   };
 }
+
+document.getElementById("btn-qa-save-zones").onclick = async () => {
+  if (!ACTIVE_QA_TASK_ID) return;
+  const errEl = document.getElementById("qa-modal-error");
+  errEl.classList.add("hidden");
+  const vals = _readQaReviewValues();
+  try {
+    await apiFetch(`/api/tasks/${ACTIVE_QA_TASK_ID}/qa-zones`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        city_zones: vals.city_zones,
+        applied_zones: vals.applied_zones,
+        zones_covered: vals.zones_covered,
+      }),
+    });
+    closeQAReviewModal();
+    refreshAll();
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove("hidden");
+  }
+};
 
 document.getElementById("btn-qa-save-accuracy").onclick = async () => {
   if (!ACTIVE_QA_TASK_ID) return;
@@ -962,6 +996,9 @@ document.getElementById("btn-qa-return").onclick = async () => {
       body: JSON.stringify({
         comments: vals.qa_mistakes_notes,
         data_accuracy_pct: vals.data_accuracy_pct,
+        city_zones: vals.city_zones,
+        applied_zones: vals.applied_zones,
+        zones_covered: vals.zones_covered,
       }),
     });
     closeQAReviewModal();
@@ -999,10 +1036,9 @@ document.getElementById("btn-qa-approve").onclick = async () => {
   const vals = _readQaReviewValues();
   const fd = new FormData();
   fd.append("file", uploadBlob, filename);
-  if (PENDING_UPLOAD_CONTEXT?.endpoint === "submit-updated") {
-    fd.append("city_zones", String(Math.max(0, Number(document.getElementById("upload-city-zones").value || 0))));
-    fd.append("applied_zones", String(Math.max(0, Number(document.getElementById("upload-applied-zones").value || 0))));
-  }
+  fd.append("city_zones", String(vals.city_zones));
+  fd.append("applied_zones", String(vals.applied_zones));
+  fd.append("zones_covered", String(vals.zones_covered));
   if (vals.data_accuracy_pct !== null) fd.append("data_accuracy_pct", String(vals.data_accuracy_pct));
   fd.append("mistakes_notes", vals.qa_mistakes_notes);
 
@@ -1152,7 +1188,7 @@ window.openTaskUploadModal = (taskId, endpoint, taskLabel = "") => {
   document.getElementById("modal-task-select-wrap").classList.add("hidden");
   document.getElementById("modal-upload-error").classList.add("hidden");
 
-  const showZones = endpoint === "submit-updated";
+  const showZones = false;
   document.getElementById("upload-zones-wrap").classList.toggle("hidden", !showZones);
   document.getElementById("btn-save-data-zones").classList.toggle("hidden", !showZones);
   const t = taskId ? TASKS_BY_ID[taskId] : null;

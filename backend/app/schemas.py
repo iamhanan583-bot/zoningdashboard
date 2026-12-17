@@ -50,11 +50,20 @@ class DataWorkStatusRequest(BaseModel):
 class QAReturnRequest(BaseModel):
     comments: str = Field(min_length=3)
     data_accuracy_pct: float | None = Field(default=None, ge=0, le=100)
+    city_zones: int | None = Field(default=None, ge=0)
+    applied_zones: int | None = Field(default=None, ge=0)
+    zones_covered: int | None = Field(default=None, ge=0)
 
 
 class DataZonesUpdateRequest(BaseModel):
     city_zones: int = Field(default=0, ge=0)
     applied_zones: int = Field(default=0, ge=0)
+
+
+class QAZonesUpdateRequest(BaseModel):
+    city_zones: int = Field(default=0, ge=0)
+    applied_zones: int = Field(default=0, ge=0)
+    zones_covered: int | None = Field(default=None, ge=0)
 
 
 class AccuracyUpdateRequest(BaseModel):

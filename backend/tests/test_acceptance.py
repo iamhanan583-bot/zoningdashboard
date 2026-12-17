@@ -188,27 +188,32 @@ def test_qa_zones_and_monthly_progress_sums():
 
     data_tasks = client.get("/api/tasks", headers=h_data).json()
     target = next(t for t in data_tasks if t["status"] in ("in_process", "assigned", "at_hold"))
+    qa_tasks = client.get("/api/tasks", headers=h_qa).json()
+    qa_target = next(t for t in qa_tasks if t["status"] == "ready_for_qa")
 
-    # QA Lead cannot edit Data Team zones
+    # Data Team cannot edit QA zones or /data-zones
+    assert client.patch(
+        f"/api/tasks/{qa_target['id']}/qa-zones",
+        json={"city_zones": 10, "applied_zones": 2, "zones_covered": 12},
+        headers=h_data,
+    ).status_code == 403
     assert client.patch(
         f"/api/tasks/{target['id']}/data-zones",
         json={"city_zones": 10, "applied_zones": 2},
-        headers=h_qa,
+        headers=h_data,
     ).status_code == 403
 
-    # Data Team saves City Zones + Applied Zones -> Total Zones Covered = sum
+    # QA Lead saves City Zones, Applied Zones, and Total Coverage of Zones
     res = client.patch(
-        f"/api/tasks/{target['id']}/data-zones",
-        json={"city_zones": 12, "applied_zones": 3},
-        headers=h_data,
+        f"/api/tasks/{qa_target['id']}/qa-zones",
+        json={"city_zones": 12, "applied_zones": 3, "zones_covered": 15},
+        headers=h_qa,
     )
     assert res.status_code == 200
     body = res.json()
     assert body["city_zones"] == 12 and body["applied_zones"] == 3 and body["zones_covered"] == 15
 
     # QA Lead sets Data Team Accuracy (%) on a task assigned to them
-    qa_tasks = client.get("/api/tasks", headers=h_qa).json()
-    qa_target = next(t for t in qa_tasks if t["status"] == "ready_for_qa")
     acc_res = client.patch(
         f"/api/tasks/{qa_target['id']}/accuracy",
         json={"data_accuracy_pct": 94.5},

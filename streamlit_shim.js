@@ -365,6 +365,18 @@
         return jsonRes(res[0]);
       }
 
+      m = path.match(/^\/api\/tasks\/(\d+)\/qa-zones$/);
+      if (m && method === "PATCH") {
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const cz = Math.max(0, Number(body.city_zones || 0));
+        const az = Math.max(0, Number(body.applied_zones || 0));
+        const zc = body.zones_covered !== undefined && body.zones_covered !== null ? Math.max(0, Number(body.zones_covered)) : (cz + az);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ city_zones: cz, applied_zones: az, zones_covered: zc }) });
+        return jsonRes(res[0]);
+      }
+
       m = path.match(/^\/api\/tasks\/(\d+)\/data-zones$/);
       if (m && method === "PATCH") {
         if (!["admin", "data_team"].includes(user.role)) return errRes("Forbidden", 403);

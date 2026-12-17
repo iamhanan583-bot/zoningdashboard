@@ -105,4 +105,5 @@ OverlayStatusType = Literal["Yes/Done", "No/NA", "Yes/Pending"]
 
 
 class UpdateCityOverlayRequest(BaseModel):
-    overlay_status: OverlayStatusType
+    overlay_status: OverlayStatusType | None = None
+    overlay_modified_date: str | None = None

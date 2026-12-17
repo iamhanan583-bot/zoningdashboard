@@ -64,6 +64,7 @@ def list_cities(
             c.county,
             c.state,
             c.overlay_status,
+            c.overlay_modified_date,
             c.latest_modified_date,
             c.prev_modified_date,
             c.last_sheet_sync_at,
@@ -179,19 +180,41 @@ def update_city_overlay(
     user: dict = Depends(require_roles("admin")),
     conn: psycopg.Connection = Depends(get_db),
 ):
-    """Update the Overlay status (Yes/Done, No/NA, Yes/Pending) for a master city."""
-    existing = conn.execute("SELECT city_id, overlay_status FROM cities WHERE city_id = %s", (city_id,)).fetchone()
+    """Update the Overlay status and/or Overlay Modified Date for a master city."""
+    existing = conn.execute(
+        "SELECT city_id, overlay_status, overlay_modified_date FROM cities WHERE city_id = %s",
+        (city_id,),
+    ).fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="City not found in master list")
 
+    fields = ["updated_at = NOW()"]
+    values: list = []
+    if "overlay_status" in payload.model_fields_set and payload.overlay_status is not None:
+        fields.append("overlay_status = %s")
+        values.append(payload.overlay_status)
+    if "overlay_modified_date" in payload.model_fields_set:
+        raw_dt = (payload.overlay_modified_date or "").strip()
+        if raw_dt:
+            from datetime import date as _dt_date
+            try:
+                _dt_date.fromisoformat(raw_dt)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid overlay_modified_date (expected YYYY-MM-DD)") from exc
+            fields.append("overlay_modified_date = %s")
+            values.append(raw_dt)
+        else:
+            fields.append("overlay_modified_date = NULL")
+
+    values.append(city_id)
     updated = conn.execute(
-        """
+        f"""
         UPDATE cities
-        SET overlay_status = %s, updated_at = NOW()
+        SET {', '.join(fields)}
         WHERE city_id = %s
-        RETURNING city_id, city_name, county, state, overlay_status
+        RETURNING city_id, city_name, county, state, overlay_status, overlay_modified_date
         """,
-        (payload.overlay_status, city_id),
+        values,
     ).fetchone()
 
     log_event(
@@ -199,8 +222,8 @@ def update_city_overlay(
         city_id=city_id,
         actor_id=user["id"],
         event_type="city_overlay_updated",
-        old_value=existing["overlay_status"],
-        new_value=payload.overlay_status,
+        old_value=f"{existing['overlay_status']}|{existing['overlay_modified_date']}",
+        new_value=f"{updated['overlay_status']}|{updated['overlay_modified_date']}",
     )
     return dict(updated)
 

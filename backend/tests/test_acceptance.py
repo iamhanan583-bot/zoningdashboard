@@ -176,8 +176,21 @@ def test_city_overlay_update_and_filter():
     filtered = client.get("/api/cities?overlay_status=Yes/Pending", headers=h_admin).json()
     assert any(c["city_id"] == "101" for c in filtered)
 
-    r2 = client.patch("/api/cities/101/overlay", json={"overlay_status": "Yes/Done"}, headers=h_admin)
+    r2 = client.patch(
+        "/api/cities/101/overlay",
+        json={"overlay_status": "Yes/Done", "overlay_modified_date": "2026-12-15"},
+        headers=h_admin,
+    )
     assert r2.status_code == 200 and r2.json()["overlay_status"] == "Yes/Done"
+    assert str(r2.json()["overlay_modified_date"]) == "2026-12-15"
+
+    cities_all = client.get("/api/cities", headers=h_admin).json()
+    dallas = next(c for c in cities_all if c["city_id"] == "101")
+    assert str(dallas["overlay_modified_date"]) == "2026-12-15"
+
+    # Clear overlay_modified_date cleanly
+    r3 = client.patch("/api/cities/101/overlay", json={"overlay_modified_date": None}, headers=h_admin)
+    assert r3.status_code == 200 and r3.json()["overlay_modified_date"] is None
 
 
 def test_qa_zones_and_monthly_progress_sums():

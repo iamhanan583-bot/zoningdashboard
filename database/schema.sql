@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS cities (
     state VARCHAR(10) NOT NULL,
     overlay_status VARCHAR(20) NOT NULL DEFAULT 'No/NA'
         CHECK (overlay_status IN ('Yes/Done', 'No/NA', 'Yes/Pending')),
+    overlay_modified_date DATE,
     latest_modified_date DATE,
     prev_modified_date DATE,
     last_sheet_sync_at TIMESTAMPTZ,

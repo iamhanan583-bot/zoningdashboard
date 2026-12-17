@@ -1373,12 +1373,15 @@ async function loadCities() {
         <option value="No/NA" ${ovVal === "No/NA" ? "selected" : ""}>No/NA</option>
       </select>`;
 
+      const overlayDateInput = `<input type="date" value="${c.overlay_modified_date || ""}" onclick="event.stopPropagation()" onchange="updateCityOverlayDate('${c.city_id}', this.value)" class="px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white text-slate-700" />`;
+
       return `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openCityModal('${c.city_id}')">
         <td class="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">${c.city_id}</td>
         <td class="px-4 py-2.5 font-medium whitespace-nowrap">${c.city_name}</td>
         <td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${c.county || "—"}</td>
         <td class="px-4 py-2.5 whitespace-nowrap">${c.state}</td>
         <td class="px-4 py-2.5 whitespace-nowrap">${overlaySelect}</td>
+        <td class="px-4 py-2.5 whitespace-nowrap">${overlayDateInput}</td>
         <td class="px-4 py-2.5 whitespace-nowrap">${c.latest_modified_date || "—"}</td>
         <td class="px-4 py-2.5 text-xs whitespace-nowrap">${badgeHtml}</td>
         <td class="px-4 py-2.5 font-semibold text-right whitespace-nowrap">${c.total_tasks_count}</td>
@@ -1393,6 +1396,19 @@ window.updateCityOverlay = async (cityId, overlayStatus) => {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ overlay_status: overlayStatus }),
+    });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.updateCityOverlayDate = async (cityId, overlayModifiedDate) => {
+  try {
+    await apiFetch(`/api/cities/${cityId}/overlay`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overlay_modified_date: overlayModifiedDate || null }),
     });
     refreshAll();
   } catch (e) {

@@ -274,7 +274,10 @@
       if (m && method === "PATCH") {
         const cid = decodeURIComponent(m[1]);
         const body = JSON.parse(init.body || "{}");
-        const res = await sb(`cities?city_id=eq.${encodeURIComponent(cid)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ overlay_status: body.overlay_status }) });
+        const patch = {};
+        if (body.overlay_status !== undefined && body.overlay_status !== null) patch.overlay_status = body.overlay_status;
+        if (Object.prototype.hasOwnProperty.call(body, "overlay_modified_date")) patch.overlay_modified_date = body.overlay_modified_date || null;
+        const res = await sb(`cities?city_id=eq.${encodeURIComponent(cid)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
         return jsonRes(res[0]);
       }
 

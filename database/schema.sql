@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS update_tasks (
     city_id VARCHAR(64) NOT NULL REFERENCES cities(city_id) ON DELETE RESTRICT,
     import_id INTEGER REFERENCES monthly_imports(id) ON DELETE SET NULL,
     reporting_month VARCHAR(7) NOT NULL, -- YYYY-MM
+    change_type VARCHAR(32)
+        CHECK (change_type IS NULL OR change_type IN ('Geom', 'Zones', 'Geom & Zones')),
     status VARCHAR(32) NOT NULL DEFAULT 'monthly_required'
         CHECK (status IN (
             'monthly_required',  -- RED

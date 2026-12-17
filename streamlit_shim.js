@@ -320,6 +320,15 @@
         return jsonRes(await loadEnrichedTasks(user, u.searchParams));
       }
 
+      m = path.match(/^\/api\/tasks\/(\d+)\/change-type$/);
+      if (m && method === "PATCH") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ change_type: body.change_type || null }) });
+        return jsonRes(res[0]);
+      }
+
       m = path.match(/^\/api\/tasks\/(\d+)\/assign-data$/);
       if (m && method === "POST") {
         const tid = Number(m[1]);

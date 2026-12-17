@@ -107,3 +107,10 @@ OverlayStatusType = Literal["Yes/Done", "No/NA", "Yes/Pending"]
 class UpdateCityOverlayRequest(BaseModel):
     overlay_status: OverlayStatusType | None = None
     overlay_modified_date: str | None = None
+
+
+ChangeTypeLiteral = Literal["Geom", "Zones", "Geom & Zones"]
+
+
+class ChangeTypeUpdateRequest(BaseModel):
+    change_type: ChangeTypeLiteral | None = None

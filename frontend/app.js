@@ -534,6 +534,25 @@ async function loadTasks() {
             ? "text-amber-700"
             : "text-slate-400";
 
+      const ctVal = t.change_type || "";
+      const ctCls = ctVal === "Geom"
+        ? "bg-purple-50/80 text-purple-800 border-purple-300 font-semibold"
+        : ctVal === "Zones"
+          ? "bg-sky-100 text-sky-900 border-sky-300 font-semibold"
+          : ctVal === "Geom & Zones"
+            ? "bg-amber-100 text-amber-900 border-amber-300 font-semibold"
+            : "bg-white text-slate-600 border-slate-300";
+      const changeTypeHtml = CURRENT_USER.role === "admin"
+        ? `<select onchange="updateTaskChangeType(${t.id}, this.value)" class="px-2 py-1 text-xs rounded-lg border ${ctCls}">
+            <option value="" ${ctVal === "" ? "selected" : ""}>—</option>
+            <option value="Geom" ${ctVal === "Geom" ? "selected" : ""}>Geom</option>
+            <option value="Zones" ${ctVal === "Zones" ? "selected" : ""}>Zones</option>
+            <option value="Geom & Zones" ${ctVal === "Geom & Zones" ? "selected" : ""}>Geom & Zones</option>
+          </select>`
+        : (ctVal
+            ? `<span class="inline-block whitespace-nowrap px-2 py-0.5 text-xs rounded-full border ${ctCls}">${ctVal}</span>`
+            : `<span class="text-slate-400">—</span>`);
+
       return `<tr class="${badge.row}">
         <td class="px-4 py-3 text-xs font-mono">#${t.id} <span class="text-slate-500">(${t.reporting_month})</span></td>
         <td class="px-4 py-3 font-semibold">${t.city_id}</td>
@@ -544,6 +563,7 @@ async function loadTasks() {
           <div class="text-[11px] font-medium ${ovCls}">${t.overlay_status || "No/NA"}</div>
           ${t.overlay_modified_date ? `<div class="text-[10px] text-slate-500">${t.overlay_modified_date}</div>` : ""}
         </td>
+        <td class="px-4 py-3 text-xs whitespace-nowrap">${changeTypeHtml}</td>
         <td class="px-4 py-3 text-xs">${t.latest_modified_date || "—"}</td>
         <td class="px-4 py-3">
           <span class="inline-block whitespace-nowrap px-2.5 py-1 text-xs rounded-full border ${badge.cls}">${badge.label}</span>
@@ -700,6 +720,19 @@ function buildTaskActions(t) {
 
   return btns.join(" ");
 }
+
+window.updateTaskChangeType = async (taskId, changeType) => {
+  try {
+    await apiFetch(`/api/tasks/${taskId}/change-type`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ change_type: changeType || null }),
+    });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
 
 window.assignData = async (taskId, userId) => {
   if (!userId) return;

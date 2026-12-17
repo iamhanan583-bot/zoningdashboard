@@ -215,25 +215,36 @@ async def upload_shp_parent_zip(
                             key = f"{r[st_col].strip().lower()}_{r[ct_col].strip().lower().replace(' ', '_')}"
                             csv_city_map[key] = cid
 
-            # Group archive entries by top-level folder (or second-level if wrapped in one root folder)
-            top_segments = {info.filename.split("/")[0] for info in all_names if "/" in info.filename}
+            # Group archive entries by STATE_CITY folder (supports flat, single-wrapper, or Geom Change / Zones Change nested folders)
             grouped: dict[str, list[zipfile.ZipInfo]] = defaultdict(list)
+            folder_change_types: dict[str, set[str]] = defaultdict(set)
 
-            if len(top_segments) == 1 and not parse_state_city(next(iter(top_segments))):
-                # Wrapped inside a single parent folder like batch_dec/tx_dallas/...
-                for info in all_names:
-                    parts = info.filename.split("/")
-                    if len(parts) >= 3 and parts[1]:
-                        grouped[parts[1]].append(info)
-            elif top_segments:
-                for info in all_names:
-                    parts = info.filename.split("/")
-                    if len(parts) >= 2 and parts[0]:
-                        grouped[parts[0]].append(info)
-            else:
-                # Flat ZIP without folder; use filename stem if target_task_id given
-                folder_stem = (file.filename or "upload").rsplit(".", 1)[0]
-                grouped[folder_stem] = all_names
+            for info in all_names:
+                parts = [p for p in info.filename.replace("\\", "/").split("/") if p]
+                if len(parts) <= 1:
+                    folder_stem = (file.filename or "upload").rsplit(".", 1)[0]
+                    grouped[folder_stem].append(info)
+                    continue
+
+                dir_parts = parts[:-1]
+                city_folder = None
+                detected_type = None
+                for seg in dir_parts:
+                    low = seg.lower().strip()
+                    if "geom" in low:
+                        detected_type = "Geom"
+                    elif "zone" in low and low != "zoning":
+                        detected_type = "Zones"
+                    if city_folder is None and (low in csv_city_map or parse_state_city(seg)):
+                        city_folder = seg
+
+                if city_folder is None:
+                    # Fallback for invalid folder naming logging
+                    city_folder = dir_parts[1] if len(dir_parts) >= 2 and not parse_state_city(dir_parts[0]) else dir_parts[0]
+
+                grouped[city_folder].append(info)
+                if detected_type:
+                    folder_change_types[city_folder].add(detected_type)
 
             matched_results = []
             flagged_results = []
@@ -339,14 +350,22 @@ async def upload_shp_parent_zip(
                 )
 
                 shp_ok = has_shp_components(saved["file_manifest"])
+                ctypes = folder_change_types.get(folder_name, set())
+                new_ctype = "Geom & Zones" if ctypes == {"Geom", "Zones"} else (next(iter(ctypes)) if ctypes else None)
+                if new_ctype and task.get("change_type") and task["change_type"] != new_ctype:
+                    new_ctype = "Geom & Zones"
+
                 if task["status"] == "monthly_required":
                     conn.execute(
                         """
                         UPDATE update_tasks
-                        SET status = 'shp_received', shp_received_at = NOW(), updated_at = NOW()
+                        SET status = 'shp_received',
+                            shp_received_at = NOW(),
+                            change_type = COALESCE(%s, change_type),
+                            updated_at = NOW()
                         WHERE id = %s
                         """,
-                        (task["id"],),
+                        (new_ctype, task["id"]),
                     )
                     log_event(
                         conn,
@@ -356,7 +375,12 @@ async def upload_shp_parent_zip(
                         event_type="shp_received",
                         old_value="monthly_required",
                         new_value="shp_received",
-                        metadata={"folder": folder_name, "file_id": saved["id"], "has_shp_sidecars": shp_ok},
+                        metadata={"folder": folder_name, "file_id": saved["id"], "has_shp_sidecars": shp_ok, "change_type": new_ctype},
+                    )
+                elif new_ctype:
+                    conn.execute(
+                        "UPDATE update_tasks SET change_type = %s, updated_at = NOW() WHERE id = %s",
+                        (new_ctype, task["id"]),
                     )
                 else:
                     log_event(

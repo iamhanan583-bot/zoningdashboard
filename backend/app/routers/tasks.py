@@ -11,6 +11,7 @@ from ..schemas import (
     AccuracyUpdateRequest,
     AssignDataTeamRequest,
     AssignQARequest,
+    ChangeTypeUpdateRequest,
     DataWorkStatusRequest,
     DataZonesUpdateRequest,
     DBCommentRequest,
@@ -277,6 +278,33 @@ def assign_data_team(
         old_value=str(task["data_assignee_id"]),
         new_value=assignee["name"],
         metadata={"assignee_id": assignee["id"], "status": new_status},
+    )
+    return dict(updated)
+
+
+@router.patch("/{task_id}/change-type")
+def update_task_change_type(
+    task_id: int,
+    payload: ChangeTypeUpdateRequest,
+    user: dict = Depends(require_roles("admin")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    """Set or update whether a monthly task involves Geom, Zones, or Geom & Zones change."""
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    updated = conn.execute(
+        "UPDATE update_tasks SET change_type = %s, updated_at = NOW() WHERE id = %s RETURNING *",
+        (payload.change_type, task_id),
+    ).fetchone()
+    log_event(
+        conn,
+        task_id=task_id,
+        city_id=task["city_id"],
+        actor_id=user["id"],
+        event_type="change_type_updated",
+        old_value=task.get("change_type"),
+        new_value=payload.change_type,
     )
     return dict(updated)
 

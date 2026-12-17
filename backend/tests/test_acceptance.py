@@ -354,3 +354,53 @@ def test_db_qa_mistake_flag_and_workload_metrics():
             (pending_db["id"],),
         )
         conn.execute("DELETE FROM task_errors WHERE task_id = %s AND target_role = 'team_lead_qa'", (pending_db["id"],))
+
+
+def test_change_type_and_nested_geom_zones_shp_import():
+    import io, zipfile
+    from app.db import get_conn
+
+    client = TestClient(app)
+    h_admin = _login(client, "admin@zoning.local", "Admin@123")
+    h_data = _login(client, "akhan@zoning.local", "Data@123")
+
+    with get_conn() as conn:
+        t_geom = conn.execute(
+            "INSERT INTO update_tasks (city_id, reporting_month, status) VALUES ('101', '2026-12', 'monthly_required') RETURNING id"
+        ).fetchone()["id"]
+        t_zone = conn.execute(
+            "INSERT INTO update_tasks (city_id, reporting_month, status) VALUES ('104', '2026-12', 'monthly_required') RETURNING id"
+        ).fetchone()["id"]
+
+    try:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for ext in ("shp", "shx", "dbf"):
+                zf.writestr(f"Big Cities 15-12-2026/Geom Change/tx_dallas/tx_dallas.{ext}", b"geom-data")
+            zf.writestr("Big Cities 15-12-2026/Geom Change/tx_dallas/Overlays/tx_dallas_overlay.geojson", b"{}")
+            for ext in ("shp", "shx", "dbf"):
+                zf.writestr(f"Big Cities 15-12-2026/Zones Change/az_phoenix/Zoning/az_phoenix.{ext}", b"zone-data")
+            zf.writestr("Big Cities 15-12-2026/Zones Change/az_phoenix/Overlay/az_phoenix_overlay_1.geojson", b"{}")
+
+        resp = client.post(
+            "/api/imports/shp-package",
+            files={"file": ("Big_Cities_15-12-2026.zip", buf.getvalue(), "application/zip")},
+            headers=h_admin,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["matched"]) == 2
+
+        tasks = client.get("/api/tasks?period=all_time", headers=h_admin).json()
+        row_g = next(t for t in tasks if t["id"] == t_geom)
+        row_z = next(t for t in tasks if t["id"] == t_zone)
+        assert row_g["status"] == "shp_received" and row_g["change_type"] == "Geom"
+        assert row_z["status"] == "shp_received" and row_z["change_type"] == "Zones"
+
+        # Non-admin cannot patch change-type; Admin can set Geom & Zones
+        assert client.patch(f"/api/tasks/{t_geom}/change-type", json={"change_type": "Zones"}, headers=h_data).status_code == 403
+        r_upd = client.patch(f"/api/tasks/{t_geom}/change-type", json={"change_type": "Geom & Zones"}, headers=h_admin)
+        assert r_upd.status_code == 200 and r_upd.json()["change_type"] == "Geom & Zones"
+    finally:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM update_tasks WHERE id IN (%s, %s)", (t_geom, t_zone))

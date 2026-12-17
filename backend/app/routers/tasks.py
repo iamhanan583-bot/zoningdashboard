@@ -141,6 +141,7 @@ def list_tasks(
             c.county,
             c.state,
             c.overlay_status,
+            c.overlay_modified_date,
             c.latest_modified_date,
             du.name AS data_assignee_name,
             qu.name AS qa_assignee_name,

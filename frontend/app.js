@@ -542,6 +542,7 @@ async function loadTasks() {
             ${t.city_name}, ${t.state}
           </button>
           <div class="text-[11px] font-medium ${ovCls}">Overlay: ${t.overlay_status || "No/NA"}</div>
+          ${t.overlay_modified_date ? `<div class="text-[10px] text-slate-500">Overlay Date: ${t.overlay_modified_date}</div>` : ""}
         </td>
         <td class="px-4 py-3 text-xs">${t.latest_modified_date || "—"}</td>
         <td class="px-4 py-3">

@@ -149,6 +149,7 @@
         county: c.county || "",
         state: c.state || "",
         overlay_status: c.overlay_status || "No/NA",
+        overlay_modified_date: c.overlay_modified_date || null,
         latest_modified_date: c.latest_modified_date || null,
         data_assignee_name: userMap[t.data_assignee_id]?.name || null,
         qa_assignee_name: userMap[t.qa_assignee_id]?.name || null,

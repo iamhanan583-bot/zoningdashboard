@@ -1373,15 +1373,27 @@ async function loadCities() {
         <option value="No/NA" ${ovVal === "No/NA" ? "selected" : ""}>No/NA</option>
       </select>`;
 
-      const overlayDateInput = `<input type="date" value="${c.overlay_modified_date || ""}" onclick="event.stopPropagation()" onchange="updateCityOverlayDate('${c.city_id}', this.value)" class="px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white text-slate-700" />`;
+      const overlayDateText = c.overlay_modified_date
+        ? `<div class="text-[11px] text-slate-500 mt-0.5">${c.overlay_modified_date}</div>`
+        : "";
+      const overlayCell = `
+        <div class="inline-flex items-center gap-1.5" onclick="event.stopPropagation()">
+          ${overlaySelect}
+          <button type="button" onclick="openOverlayDatePicker('${c.city_id}')" title="Set Overlay Modified Date"
+            class="p-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-600">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+          </button>
+          <input id="ov-date-${c.city_id}" type="date" value="${c.overlay_modified_date || ""}" onchange="updateCityOverlayDate('${c.city_id}', this.value)"
+            style="position:absolute;opacity:0;width:0;height:0;pointer-events:none;" />
+        </div>
+        ${overlayDateText}`;
 
       return `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openCityModal('${c.city_id}')">
         <td class="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">${c.city_id}</td>
         <td class="px-4 py-2.5 font-medium whitespace-nowrap">${c.city_name}</td>
         <td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${c.county || "—"}</td>
         <td class="px-4 py-2.5 whitespace-nowrap">${c.state}</td>
-        <td class="px-4 py-2.5 whitespace-nowrap">${overlaySelect}</td>
-        <td class="px-4 py-2.5 whitespace-nowrap">${overlayDateInput}</td>
+        <td class="px-4 py-2.5 whitespace-nowrap relative">${overlayCell}</td>
         <td class="px-4 py-2.5 whitespace-nowrap">${c.latest_modified_date || "—"}</td>
         <td class="px-4 py-2.5 text-xs whitespace-nowrap">${badgeHtml}</td>
         <td class="px-4 py-2.5 font-semibold text-right whitespace-nowrap">${c.total_tasks_count}</td>
@@ -1401,6 +1413,16 @@ window.updateCityOverlay = async (cityId, overlayStatus) => {
   } catch (e) {
     alert(e.message);
   }
+};
+
+window.openOverlayDatePicker = (cityId) => {
+  const inp = document.getElementById(`ov-date-${cityId}`);
+  if (!inp) return;
+  if (typeof inp.showPicker === "function") {
+    try { inp.showPicker(); return; } catch (_) {}
+  }
+  inp.focus();
+  inp.click();
 };
 
 window.updateCityOverlayDate = async (cityId, overlayModifiedDate) => {

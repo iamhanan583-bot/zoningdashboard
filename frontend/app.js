@@ -562,8 +562,10 @@ async function loadTasks() {
           <button onclick="openCityModal('${t.city_id}')" class="text-left font-medium text-slate-900 hover:underline">
             ${t.city_name}, ${t.state}
           </button>
-          <div class="text-[11px] font-medium ${ovCls}">${t.overlay_status || "No/NA"}</div>
-          ${t.overlay_modified_date ? `<div class="text-[10px] text-slate-500">${t.overlay_modified_date}</div>` : ""}
+        </td>
+        <td class="px-4 py-3 text-xs whitespace-nowrap">
+          <div class="font-medium ${ovCls}">${t.overlay_status || "No/NA"}</div>
+          ${t.overlay_modified_date ? `<div class="text-[10px] text-slate-500 mt-0.5">${t.overlay_modified_date}</div>` : ""}
         </td>
         <td class="px-4 py-3 text-xs whitespace-nowrap">${changeTypeHtml}</td>
         <td class="px-4 py-3 text-xs">${t.latest_modified_date || "—"}</td>

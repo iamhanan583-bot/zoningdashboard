@@ -1394,7 +1394,6 @@ async function loadCities() {
         <td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${c.county || "—"}</td>
         <td class="px-4 py-2.5 whitespace-nowrap">${c.state}</td>
         <td class="px-4 py-2.5 whitespace-nowrap relative">${overlayCell}</td>
-        <td class="px-4 py-2.5 whitespace-nowrap">${c.latest_modified_date || "—"}</td>
         <td class="px-4 py-2.5 text-xs whitespace-nowrap">${badgeHtml}</td>
         <td class="px-4 py-2.5 font-semibold text-right whitespace-nowrap">${c.total_tasks_count}</td>
       </tr>`;

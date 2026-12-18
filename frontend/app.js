@@ -264,7 +264,7 @@ async function loadStats() {
       { label: "In Process", val: k.in_process, sub: "Active work", filter: "in_process" },
       { label: "At Hold", val: k.at_hold, sub: "Paused tasks", filter: "at_hold" },
       { label: "In QA", val: k.in_qa, sub: "Ready for QA", filter: "ready_for_qa" },
-      { label: "Ready for DB", val: k.ready_for_db, sub: "QA approved", filter: "qa_completed" },
+      { label: "Ready for DB", val: k.ready_for_db, sub: "QA approved", filter: "db_pending" },
       { label: "DB Updated", val: k.db_updated, sub: "Confirmed live", filter: "db_updated" },
     ];
 

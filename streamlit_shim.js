@@ -120,7 +120,11 @@
       if (qaAssigneeId && t.qa_assignee_id !== qaAssigneeId) continue;
       if (dbUpdatedParam === "true" && !t.db_updated) continue;
       if (dbUpdatedParam === "false" && t.db_updated) continue;
-      if (statusParam && t.status !== statusParam) continue;
+      if (statusParam === "in_process") {
+        if (!["assigned", "in_process"].includes(t.status) || t.is_on_hold) continue;
+      } else if (statusParam && t.status !== statusParam) {
+        continue;
+      }
       if (isOnHoldParam === "true" && !t.is_on_hold) continue;
 
       const tFiles = files.filter((f) => f.task_id === t.id);

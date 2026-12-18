@@ -696,13 +696,30 @@
       if (path === "/api/imports/shp-package" && method === "POST") {
         const fd = init.body;
         const zipBlob = fd.get("file");
-        if (!zipBlob || typeof JSZip === "undefined") {
-          return errRes("ZIP reader unavailable", 400);
+        if (!zipBlob) return errRes("Select a SHP ZIP or folder", 400);
+        const buf = await zipBlob.arrayBuffer();
+        const view = new DataView(buf);
+        const dec = new TextDecoder("utf-8");
+        const entryPaths = [];
+        let eocd = -1;
+        for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
+          if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
         }
-        const zip = await JSZip.loadAsync(zipBlob);
+        if (eocd !== -1) {
+          const total = view.getUint16(eocd + 10, true);
+          let off = view.getUint32(eocd + 16, true);
+          for (let i = 0; i < total && off + 46 <= buf.byteLength; i++) {
+            if (view.getUint32(off, true) !== 0x02014b50) break;
+            const nLen = view.getUint16(off + 28, true);
+            const eLen = view.getUint16(off + 30, true);
+            const cLen = view.getUint16(off + 32, true);
+            const nm = dec.decode(new Uint8Array(buf, off + 46, nLen)).replace(/\\/g, "/");
+            if (!nm.endsWith("/")) entryPaths.push(nm);
+            off += 46 + nLen + eLen + cLen;
+          }
+        }
         const byFolder = {};
-        for (const [entryPath, entry] of Object.entries(zip.files)) {
-          if (entry.dir) continue;
+        for (const entryPath of entryPaths) {
           const parts = entryPath.split("/").filter(Boolean);
           const lowerParts = parts.map((p) => p.toLowerCase());
           const cityIdx = parts.findIndex((p) => /^[a-z]{2}_[a-z0-9_]+$/i.test(p));
@@ -712,6 +729,9 @@
           if (lowerParts[lowerParts.length - 1].endsWith(".shp")) byFolder[folderKey].hasShp = true;
           if (lowerParts.some((p) => p.includes("geom"))) byFolder[folderKey].hasGeom = true;
           if (lowerParts.some((p) => p.includes("zone"))) byFolder[folderKey].hasZones = true;
+        }
+        if (!Object.keys(byFolder).length && entryPaths.some((p) => p.toLowerCase().endsWith(".rar"))) {
+          return errRes("This ZIP contains a .rar archive inside it. Extract the .rar first, then zip the extracted folders.", 400);
         }
         const [cities, tasks] = await Promise.all([
           sb("cities?select=city_id,city_name,state"),

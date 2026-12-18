@@ -143,6 +143,13 @@
         if (f) latestFiles.push({ id: f.id, stage_type: f.stage_type, version_no: f.version_no, original_folder_name: f.original_folder_name });
       }
 
+      const origFile = tFiles.find((x) => x.stage_type === "original_shp" && x.is_latest);
+      const subFile = tFiles.find((x) => x.stage_type === "data_team_submission" && x.is_latest);
+      const qaFile = tFiles.find((x) => x.stage_type === "qa_approved" && x.is_latest);
+      const hasOrig = Boolean(origFile || t.shp_received_at || !["monthly_required"].includes(t.status));
+      const hasSub = Boolean(subFile || ["ready_for_qa", "qa_completed"].includes(t.status));
+      const hasQa = Boolean(qaFile || t.status === "qa_completed");
+
       const latestRev = reviews.find((r) => r.task_id === t.id) || null;
       const tErrs = errors.filter((e) => e.task_id === t.id);
       const openErrs = tErrs.filter((e) => !e.is_resolved);
@@ -161,6 +168,9 @@
         latest_qa_comment: latestRev?.comments || null,
         open_errors_count: openErrs.length,
         total_errors_count: tErrs.length,
+        original_file_id: origFile ? origFile.id : (hasOrig ? t.id : null),
+        submission_file_id: subFile ? subFile.id : (hasSub ? t.id : null),
+        qa_file_id: qaFile ? qaFile.id : (hasQa ? t.id : null),
         available_files: latestFiles,
         is_dismissed: false,
       });
@@ -434,7 +444,10 @@
           patch.city_zones = cz; patch.applied_zones = az; patch.zones_covered = cz + az;
         }
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        return jsonRes({ task: res[0], file: { id: Date.now() } });
+        await sb(`task_files?task_id=eq.${tid}&stage_type=eq.data_team_submission`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
+        const upFile = fd.get("file");
+        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "data_team_submission", version_no: 1, original_folder_name: upFile?.name || `task_${tid}_submission.zip`, storage_path: `supabase/task_${tid}/submission`, file_size_bytes: upFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
+        return jsonRes({ task: res[0], file: { id: tid } });
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/accuracy$/);
@@ -476,7 +489,10 @@
         if (acc !== null && acc !== "") patch.data_accuracy_pct = Number(acc);
         if (notes.trim()) patch.qa_mistakes_notes = notes.trim();
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        return jsonRes({ task: res[0], file: { id: Date.now() } });
+        await sb(`task_files?task_id=eq.${tid}&stage_type=eq.qa_approved`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
+        const qaFile = fd.get("file");
+        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "qa_approved", version_no: 1, original_folder_name: qaFile?.name || `task_${tid}_qa_approved.zip`, storage_path: `supabase/task_${tid}/qa_approved`, file_size_bytes: qaFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
+        return jsonRes({ task: res[0], file: { id: tid } });
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/db-return-qa$/);
@@ -763,6 +779,8 @@
           if (openTask.status === "monthly_required") patch.status = "shp_received";
           if (changeType) patch.change_type = changeType;
           await sb(`update_tasks?id=eq.${openTask.id}`, { method: "PATCH", body: JSON.stringify(patch) });
+          await sb(`task_files?task_id=eq.${openTask.id}&stage_type=eq.original_shp`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
+          await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: openTask.id, stage_type: "original_shp", version_no: 1, original_folder_name: folderKey, storage_path: `supabase/task_${openTask.id}/${folderKey}`, file_size_bytes: 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
           matched.push({ folder: folderKey, task_id: openTask.id, change_type: changeType || null });
         }
         return jsonRes({ matched, flagged, skipped_duplicates: [] });

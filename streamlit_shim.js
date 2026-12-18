@@ -738,15 +738,22 @@
           sb("update_tasks?select=id,city_id,status,db_updated,change_type&order=id.desc"),
         ]);
         const matched = [], flagged = [];
+        const logExc = async (folderKey, reason, refId = null) => {
+          flagged.push(folderKey);
+          await sb("exceptions_log", {
+            method: "POST",
+            body: JSON.stringify({ source_type: "shp_folder_scan", reference_id: refId, raw_identifier: folderKey, error_reason: reason }),
+          }).catch(() => {});
+        };
         for (const [folderKey, info] of Object.entries(byFolder)) {
-          if (!info.hasShp) { flagged.push(folderKey); continue; }
+          if (!info.hasShp) { await logExc(folderKey, "missing_shp_file"); continue; }
           const segs = folderKey.split("_");
           const st = segs[0].toUpperCase();
           const cname = segs.slice(1).join(" ").toLowerCase();
           const city = cities.find((c) => String(c.state).toUpperCase() === st && String(c.city_name).toLowerCase() === cname);
-          if (!city) { flagged.push(folderKey); continue; }
+          if (!city) { await logExc(folderKey, "unmatched_city_folder"); continue; }
           const openTask = tasks.find((t) => t.city_id === city.city_id && !t.db_updated);
-          if (!openTask) { flagged.push(folderKey); continue; }
+          if (!openTask) { await logExc(folderKey, "no_open_task_for_city", city.city_id); continue; }
           const changeType = info.hasGeom && info.hasZones ? "Geom & Zones" : info.hasGeom ? "Geom" : info.hasZones ? "Zones" : openTask.change_type;
           const patch = { shp_received_at: new Date().toISOString() };
           if (openTask.status === "monthly_required") patch.status = "shp_received";

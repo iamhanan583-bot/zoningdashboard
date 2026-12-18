@@ -1061,18 +1061,18 @@ def download_task_file(
     if user["role"] == "data_team":
         if file_row["data_assignee_id"] != user["id"]:
             raise HTTPException(status_code=403, detail="Access denied: task not assigned to you")
-        if file_row["stage_type"] == "qa_approved":
+        if file_row["stage_type"] != "original_shp":
             raise HTTPException(
                 status_code=403,
-                detail="Access denied: Data Team cannot download QA-approved database packages",
+                detail="Access denied: Data Team can only download Original SHP files",
             )
     if user["role"] == "team_lead_qa":
         if file_row["qa_assignee_id"] != user["id"]:
             raise HTTPException(status_code=403, detail="Access denied: QA task not assigned to you")
-        if file_row["stage_type"] == "original_shp":
+        if file_row["stage_type"] != "data_team_submission":
             raise HTTPException(
                 status_code=403,
-                detail="Access denied: Team Lead / QA can only download updated submissions or QA-approved folders",
+                detail="Access denied: Team Lead / QA can only download Data Team updated submissions",
             )
     if user["role"] == "db_team" and (file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved"):
         raise HTTPException(status_code=403, detail="Access denied: Database Team can only download QA-approved packages")

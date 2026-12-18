@@ -130,9 +130,9 @@
       const tFiles = files.filter((f) => f.task_id === t.id);
       const allowedStages =
         user.role === "data_team"
-          ? ["original_shp", "data_team_submission"]
+          ? ["original_shp"]
           : user.role === "team_lead_qa"
-            ? ["data_team_submission", "qa_approved"]
+            ? ["data_team_submission"]
             : user.role === "db_team"
               ? ["qa_approved"]
               : ["original_shp", "data_team_submission", "qa_approved"];
@@ -168,9 +168,9 @@
         latest_qa_comment: latestRev?.comments || null,
         open_errors_count: openErrs.length,
         total_errors_count: tErrs.length,
-        original_file_id: origFile ? origFile.id : (hasOrig ? t.id : null),
-        submission_file_id: subFile ? subFile.id : (hasSub ? t.id : null),
-        qa_file_id: qaFile ? qaFile.id : (hasQa ? t.id : null),
+        original_file_id: ["admin", "data_team"].includes(user.role) ? (origFile ? origFile.id : (hasOrig ? t.id : null)) : null,
+        submission_file_id: ["admin", "team_lead_qa"].includes(user.role) ? (subFile ? subFile.id : (hasSub ? t.id : null)) : null,
+        qa_file_id: ["admin", "db_team"].includes(user.role) ? (qaFile ? qaFile.id : (hasQa ? t.id : null)) : null,
         available_files: latestFiles,
         is_dismissed: false,
       });
@@ -770,7 +770,7 @@
           const segs = folderKey.split("_");
           const st = segs[0].toUpperCase();
           const cname = segs.slice(1).join(" ").toLowerCase();
-          const matchingCities = cities.filter((c) => String(c.state).toUpperCase() === st && String(c.city_name).toLowerCase() === cname);
+          const matchingCities = cities.filter((c) => toStateCode(c.state) === st && String(c.city_name).toLowerCase() === cname);
           if (!matchingCities.length) { await logExc(folderKey, "unmatched_city_folder"); continue; }
           const openTask = tasks.find((t) => matchingCities.some((c) => c.city_id === t.city_id) && !t.db_updated);
           if (!openTask) { await logExc(folderKey, "no_open_task_for_city", matchingCities[0].city_id); continue; }

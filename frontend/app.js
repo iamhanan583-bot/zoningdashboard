@@ -589,10 +589,10 @@ function buildDownloadDropdown(t) {
   if (t.original_file_id && ["admin", "data_team"].includes(role)) {
     items.push({ id: t.original_file_id, label: "Original SHP" });
   }
-  if (t.submission_file_id && ["admin", "data_team", "team_lead_qa"].includes(role)) {
+  if (t.submission_file_id && ["admin", "team_lead_qa"].includes(role)) {
     items.push({ id: t.submission_file_id, label: "Updated Submission" });
   }
-  if (t.qa_file_id && ["admin", "team_lead_qa", "db_team"].includes(role)) {
+  if (t.qa_file_id && ["admin", "db_team"].includes(role)) {
     items.push({ id: t.qa_file_id, label: "QA Approved ZIP" });
   }
 

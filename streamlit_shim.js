@@ -164,6 +164,24 @@
     return out;
   }
 
+  const STATE_ABBR = {
+    "ALABAMA": "AL", "ALASKA": "AK", "ARIZONA": "AZ", "ARKANSAS": "AR", "CALIFORNIA": "CA",
+    "COLORADO": "CO", "CONNECTICUT": "CT", "DELAWARE": "DE", "DISTRICT OF COLUMBIA": "DC",
+    "FLORIDA": "FL", "GEORGIA": "GA", "HAWAII": "HI", "IDAHO": "ID", "ILLINOIS": "IL",
+    "INDIANA": "IN", "IOWA": "IA", "KANSAS": "KS", "KENTUCKY": "KY", "LOUISIANA": "LA",
+    "MAINE": "ME", "MARYLAND": "MD", "MASSACHUSETTS": "MA", "MICHIGAN": "MI", "MINNESOTA": "MN",
+    "MISSISSIPPI": "MS", "MISSOURI": "MO", "MONTANA": "MT", "NEBRASKA": "NE", "NEVADA": "NV",
+    "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY",
+    "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", "OHIO": "OH", "OKLAHOMA": "OK", "OREGON": "OR",
+    "PENNSYLVANIA": "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD",
+    "TENNESSEE": "TN", "TEXAS": "TX", "UTAH": "UT", "VERMONT": "VT", "VIRGINIA": "VA",
+    "WASHINGTON": "WA", "WEST VIRGINIA": "WV", "WISCONSIN": "WI", "WYOMING": "WY",
+  };
+  const toStateCode = (val) => {
+    const s = String(val || "").trim().toUpperCase();
+    return STATE_ABBR[s] || s.slice(0, 10);
+  };
+
   function parseCsv(text) {
     const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
     if (!lines.length) return [];
@@ -259,10 +277,10 @@
         const file = init.body.get("file");
         const parsed = parseCsv(await file.text());
         const upserts = parsed.map((r) => ({
-          city_id: r["city id"] || r["city_id"] || "",
-          city_name: r["city name"] || r["city_name"] || "",
+          city_id: r["city id"] || r["city_id"] || r["cityid"] || r["id"] || "",
+          city_name: r["city name"] || r["city_name"] || r["city"] || r["name"] || "",
           county: r["county"] || "",
-          state: (r["state"] || "").toUpperCase(),
+          state: toStateCode(r["state"]),
           overlay_status: ["Yes/Done", "No/NA", "Yes/Pending"].includes(r["overlay"] || r["overlay_status"]) ? (r["overlay"] || r["overlay_status"]) : "No/NA",
         })).filter((r) => r.city_id && r.city_name && r.state);
         if (upserts.length) {
@@ -667,7 +685,7 @@
         const imp = (await sb("monthly_imports", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ reporting_month: month, source_filename: fd.get("file").name, uploaded_by: user.id, total_rows: parsed.length }) }))[0];
         let created = 0;
         for (const r of parsed) {
-          const cid = r["city id"] || r["city_id"] || "";
+          const cid = r["city id"] || r["city_id"] || r["cityid"] || r["id"] || "";
           if (!cid) continue;
           await sb("update_tasks", { method: "POST", body: JSON.stringify({ city_id: cid, import_id: imp.id, reporting_month: month, status: "monthly_required" }) });
           created++;

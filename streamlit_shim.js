@@ -750,10 +750,10 @@
           const segs = folderKey.split("_");
           const st = segs[0].toUpperCase();
           const cname = segs.slice(1).join(" ").toLowerCase();
-          const city = cities.find((c) => String(c.state).toUpperCase() === st && String(c.city_name).toLowerCase() === cname);
-          if (!city) { await logExc(folderKey, "unmatched_city_folder"); continue; }
-          const openTask = tasks.find((t) => t.city_id === city.city_id && !t.db_updated);
-          if (!openTask) { await logExc(folderKey, "no_open_task_for_city", city.city_id); continue; }
+          const matchingCities = cities.filter((c) => String(c.state).toUpperCase() === st && String(c.city_name).toLowerCase() === cname);
+          if (!matchingCities.length) { await logExc(folderKey, "unmatched_city_folder"); continue; }
+          const openTask = tasks.find((t) => matchingCities.some((c) => c.city_id === t.city_id) && !t.db_updated);
+          if (!openTask) { await logExc(folderKey, "no_open_task_for_city", matchingCities[0].city_id); continue; }
           const changeType = info.hasGeom && info.hasZones ? "Geom & Zones" : info.hasGeom ? "Geom" : info.hasZones ? "Zones" : openTask.change_type;
           const patch = { shp_received_at: new Date().toISOString() };
           if (openTask.status === "monthly_required") patch.status = "shp_received";

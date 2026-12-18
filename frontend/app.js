@@ -259,7 +259,7 @@ async function loadStats() {
 
     cards = [
       { label: "Master Cities", val: data.master_cities_count, sub: "Reference list", filter: "" },
-      { label: "Require Update", val: k.total_tasks, sub: `${k.distinct_cities} unique cities`, filter: "" },
+      { label: "Require Update", val: k.total_tasks, sub: `${k.distinct_cities} unique cities`, filter: "monthly_required" },
       { label: "SHP Received", val: k.shp_received, sub: `${k.waiting_for_shp} waiting`, filter: "shp_received" },
       { label: "In Process", val: k.in_process, sub: "Active work", filter: "in_process" },
       { label: "At Hold", val: k.at_hold, sub: "Paused tasks", filter: "at_hold" },

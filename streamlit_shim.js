@@ -693,6 +693,50 @@
         return jsonRes({ valid_tasks_created: created, flagged_count: 0 });
       }
 
+      if (path === "/api/imports/shp-package" && method === "POST") {
+        const fd = init.body;
+        const zipBlob = fd.get("file");
+        if (!zipBlob || typeof JSZip === "undefined") {
+          return errRes("ZIP reader unavailable", 400);
+        }
+        const zip = await JSZip.loadAsync(zipBlob);
+        const byFolder = {};
+        for (const [entryPath, entry] of Object.entries(zip.files)) {
+          if (entry.dir) continue;
+          const parts = entryPath.split("/").filter(Boolean);
+          const lowerParts = parts.map((p) => p.toLowerCase());
+          const cityIdx = parts.findIndex((p) => /^[a-z]{2}_[a-z0-9_]+$/i.test(p));
+          if (cityIdx === -1) continue;
+          const folderKey = parts[cityIdx];
+          if (!byFolder[folderKey]) byFolder[folderKey] = { hasShp: false, hasGeom: false, hasZones: false };
+          if (lowerParts[lowerParts.length - 1].endsWith(".shp")) byFolder[folderKey].hasShp = true;
+          if (lowerParts.some((p) => p.includes("geom"))) byFolder[folderKey].hasGeom = true;
+          if (lowerParts.some((p) => p.includes("zone"))) byFolder[folderKey].hasZones = true;
+        }
+        const [cities, tasks] = await Promise.all([
+          sb("cities?select=city_id,city_name,state"),
+          sb("update_tasks?select=id,city_id,status,db_updated,change_type&order=id.desc"),
+        ]);
+        const matched = [], flagged = [];
+        for (const [folderKey, info] of Object.entries(byFolder)) {
+          if (!info.hasShp) { flagged.push(folderKey); continue; }
+          const segs = folderKey.split("_");
+          const st = segs[0].toUpperCase();
+          const cname = segs.slice(1).join(" ").toLowerCase();
+          const city = cities.find((c) => String(c.state).toUpperCase() === st && String(c.city_name).toLowerCase() === cname);
+          if (!city) { flagged.push(folderKey); continue; }
+          const openTask = tasks.find((t) => t.city_id === city.city_id && !t.db_updated);
+          if (!openTask) { flagged.push(folderKey); continue; }
+          const changeType = info.hasGeom && info.hasZones ? "Geom & Zones" : info.hasGeom ? "Geom" : info.hasZones ? "Zones" : openTask.change_type;
+          const patch = { shp_received_at: new Date().toISOString() };
+          if (openTask.status === "monthly_required") patch.status = "shp_received";
+          if (changeType) patch.change_type = changeType;
+          await sb(`update_tasks?id=eq.${openTask.id}`, { method: "PATCH", body: JSON.stringify(patch) });
+          matched.push({ folder: folderKey, task_id: openTask.id, change_type: changeType || null });
+        }
+        return jsonRes({ matched, flagged, skipped_duplicates: [] });
+      }
+
       return jsonRes({ ok: true });
     } catch (e) {
       return errRes(e.message || "Request failed", 500);

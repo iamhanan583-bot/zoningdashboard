@@ -160,6 +160,11 @@ async function initApp() {
     await refreshAll();
   } catch (e) {
     console.error(e);
+    const errEl = document.getElementById("login-error");
+    if (errEl) {
+      errEl.textContent = e.message || "Login initialization failed";
+      errEl.classList.remove("hidden");
+    }
     logout();
   }
 }
@@ -1753,7 +1758,7 @@ document.getElementById("login-form").onsubmit = async (e) => {
     });
     TOKEN = res.access_token;
     sessionStorage.setItem("zoning_token", TOKEN);
-    initApp();
+    await initApp();
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");

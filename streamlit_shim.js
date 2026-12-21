@@ -273,7 +273,8 @@
       if (path === "/api/auth/users") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
         if (method === "GET") {
-          const rows = await sb("users?select=id,name,email,role,lead_id,is_active,created_at&order=role.asc,name.asc");
+          const rows = await sb("users?select=id,name,email,role,lead_id,is_active,created_at&order=role.asc,name.asc")
+            .catch(() => sb("users?select=id,name,email,role,is_active,created_at&order=role.asc,name.asc"));
           return jsonRes(rows);
         }
         if (method === "POST") {
@@ -371,7 +372,8 @@
 
       // 3. Assignees & Tasks
       if (path === "/api/tasks/assignees" && method === "GET") {
-        const users = await sb("users?is_active=eq.true&select=id,name,email,role,lead_id&order=name.asc");
+        const users = await sb("users?is_active=eq.true&select=id,name,email,role,lead_id&order=name.asc")
+          .catch(() => sb("users?is_active=eq.true&select=id,name,email,role&order=name.asc"));
         return jsonRes({
           data_team_lead: users.filter((u) => u.role === "data_team_lead"),
           qa_team_lead: users.filter((u) => u.role === "qa_team_lead"),

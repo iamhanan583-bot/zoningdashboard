@@ -250,6 +250,7 @@
     const path = u.pathname;
 
     try {
+      let m = null;
       // 1. Auth
       if (path === "/api/auth/login" && method === "POST") {
         const body = JSON.parse(init.body || "{}");
@@ -347,7 +348,7 @@
         return jsonRes({ imported_or_updated: upserts.length });
       }
 
-      let m = path.match(/^\/api\/cities\/([^/]+)\/overlay$/);
+      m = path.match(/^\/api\/cities\/([^/]+)\/overlay$/);
       if (m && method === "PATCH") {
         const cid = decodeURIComponent(m[1]);
         const body = JSON.parse(init.body || "{}");

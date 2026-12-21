@@ -6,6 +6,9 @@
 
   const DEMO_PASSWORDS = {
     "admin@zoning.local": "Admin@123",
+    "datalead@zoning.local": "DataLead@123",
+    "qalead@zoning.local": "QaLead@123",
+    "dblead@zoning.local": "DbLead@123",
     "akhan@zoning.local": "Data@123",
     "sali@zoning.local": "Data@123",
     "hraza@zoning.local": "Data@123",
@@ -108,9 +111,18 @@
     const out = [];
     for (const t of tasks) {
       if (dismissedSet.has(t.id)) continue;
-      if (user.role === "data_team" && t.data_assignee_id !== user.id) continue;
-      if (user.role === "team_lead_qa" && t.qa_assignee_id !== user.id) continue;
-      if (user.role === "db_team" && t.status !== "qa_completed") continue;
+      if (user.role === "data_team_lead") {
+        const myTeam = users.filter((x) => x.role === "data_team" && x.lead_id === user.id).map((x) => x.id);
+        if (t.data_lead_id !== user.id && !myTeam.includes(t.data_assignee_id)) continue;
+      } else if (user.role === "data_team" && t.data_assignee_id !== user.id) continue;
+      else if (user.role === "qa_team_lead") {
+        const myTeam = users.filter((x) => x.role === "team_lead_qa" && x.lead_id === user.id).map((x) => x.id);
+        if (t.qa_lead_id !== user.id && !myTeam.includes(t.qa_assignee_id)) continue;
+      } else if (user.role === "team_lead_qa" && t.qa_assignee_id !== user.id) continue;
+      else if (user.role === "db_team_lead") {
+        const myTeam = users.filter((x) => x.role === "db_team" && x.lead_id === user.id).map((x) => x.id);
+        if (t.db_lead_id !== user.id && !myTeam.includes(t.db_assignee_id)) continue;
+      } else if (user.role === "db_team" && t.db_assignee_id !== user.id) continue;
 
       const c = cityMap[t.city_id] || {};
       if (targetMonth && t.reporting_month !== targetMonth) continue;
@@ -131,11 +143,15 @@
       const allowedStages =
         user.role === "data_team"
           ? ["original_shp"]
-          : user.role === "team_lead_qa"
-            ? ["data_team_submission"]
-            : user.role === "db_team"
-              ? ["qa_approved"]
-              : ["original_shp", "data_team_submission", "qa_approved"];
+          : user.role === "data_team_lead"
+            ? ["original_shp", "data_team_submission"]
+            : user.role === "team_lead_qa"
+              ? ["data_team_submission"]
+              : user.role === "qa_team_lead"
+                ? ["data_team_submission", "qa_approved"]
+                : (user.role === "db_team" || user.role === "db_team_lead")
+                  ? ["qa_approved"]
+                  : ["original_shp", "data_team_submission", "qa_approved"];
 
       const latestFiles = [];
       for (const stg of allowedStages) {
@@ -168,9 +184,9 @@
         latest_qa_comment: latestRev?.comments || null,
         open_errors_count: openErrs.length,
         total_errors_count: tErrs.length,
-        original_file_id: ["admin", "data_team"].includes(user.role) ? (origFile ? origFile.id : (hasOrig ? t.id : null)) : null,
-        submission_file_id: ["admin", "team_lead_qa"].includes(user.role) ? (subFile ? subFile.id : (hasSub ? t.id : null)) : null,
-        qa_file_id: ["admin", "db_team"].includes(user.role) ? (qaFile ? qaFile.id : (hasQa ? t.id : null)) : null,
+        original_file_id: ["admin", "data_team_lead", "data_team"].includes(user.role) ? (origFile ? origFile.id : (hasOrig ? t.id : null)) : null,
+        submission_file_id: ["admin", "data_team_lead", "qa_team_lead", "team_lead_qa"].includes(user.role) ? (subFile ? subFile.id : (hasSub ? t.id : null)) : null,
+        qa_file_id: ["admin", "qa_team_lead", "db_team_lead", "db_team"].includes(user.role) ? (qaFile ? qaFile.id : (hasQa ? t.id : null)) : null,
         available_files: latestFiles,
         is_dismissed: false,
       });
@@ -254,6 +270,33 @@
         return jsonRes(user);
       }
 
+      if (path === "/api/auth/users") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        if (method === "GET") {
+          const rows = await sb("users?select=id,name,email,role,lead_id,is_active,created_at&order=role.asc,name.asc");
+          return jsonRes(rows);
+        }
+        if (method === "POST") {
+          const body = JSON.parse(init.body || "{}");
+          DEMO_PASSWORDS[String(body.email || "").toLowerCase()] = body.password || "Pass@123";
+          const res = await sb("users", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ name: body.name, email: String(body.email || "").toLowerCase(), password_hash: "demo_hash", role: body.role, lead_id: body.lead_id || null, is_active: true }) });
+          return jsonRes(res[0], 201);
+        }
+      }
+      m = path.match(/^\/api\/auth\/users\/(\d+)$/);
+      if (m && method === "PATCH") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const uid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const patch = {};
+        if (body.name !== undefined) patch.name = body.name;
+        if (body.role !== undefined) patch.role = body.role;
+        if (Object.prototype.hasOwnProperty.call(body, "lead_id")) patch.lead_id = body.lead_id;
+        if (body.is_active !== undefined) patch.is_active = body.is_active;
+        const res = await sb(`users?id=eq.${uid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        return jsonRes(res[0]);
+      }
+
       // 2. Cities & States
       if (path === "/api/cities/states" && method === "GET") {
         const cities = await sb("cities?select=state");
@@ -328,11 +371,14 @@
 
       // 3. Assignees & Tasks
       if (path === "/api/tasks/assignees" && method === "GET") {
-        const users = await sb("users?is_active=eq.true&select=id,name,email,role&order=name.asc");
+        const users = await sb("users?is_active=eq.true&select=id,name,email,role,lead_id&order=name.asc");
         return jsonRes({
-          data_team: users.filter((u) => u.role === "data_team"),
-          team_lead_qa: users.filter((u) => u.role === "team_lead_qa"),
-          db_team: users.filter((u) => u.role === "db_team"),
+          data_team_lead: users.filter((u) => u.role === "data_team_lead"),
+          qa_team_lead: users.filter((u) => u.role === "qa_team_lead"),
+          db_team_lead: users.filter((u) => u.role === "db_team_lead"),
+          data_team: users.filter((u) => u.role === "data_team" && (user.role !== "data_team_lead" || u.lead_id === user.id)),
+          team_lead_qa: users.filter((u) => u.role === "team_lead_qa" && (user.role !== "qa_team_lead" || u.lead_id === user.id)),
+          db_team: users.filter((u) => u.role === "db_team" && (user.role !== "db_team_lead" || u.lead_id === user.id)),
         });
       }
 
@@ -361,13 +407,47 @@
         return jsonRes(res[0]);
       }
 
+      const logHandoff = async (tid, cid, fromU, toU, label) => {
+        await sb("task_events", {
+          method: "POST",
+          body: JSON.stringify({
+            task_id: tid,
+            city_id: cid,
+            actor_id: fromU.id,
+            event_type: "handoff",
+            old_value: `${fromU.name} (${fromU.role})`,
+            new_value: `${toU.name} (${toU.role})`,
+            metadata: { from_user_id: fromU.id, from_user_name: fromU.name, from_role: fromU.role, to_user_id: toU.id, to_user_name: toU.name, to_role: toU.role, label },
+          }),
+        }).catch(() => {});
+      };
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/assign-data-lead$/);
+      if (m && method === "POST") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const lid = Number(body.lead_id);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${lid}&is_active=eq.true`)]);
+        const cur = tasks[0], lead = leads[0];
+        if (!cur || !lead || lead.role !== "data_team_lead") return errRes("Invalid Data Team Lead", 400);
+        const newStatus = ["monthly_required", "shp_received"].includes(cur.status) ? "assigned" : cur.status;
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_lead_id: lid, handoff_holder: "data_team_lead", status: newStatus, assigned_at: cur.assigned_at || new Date().toISOString() }) });
+        await logHandoff(tid, cur.city_id, user, lead, "Admin to Data Lead");
+        return jsonRes(res[0]);
+      }
+
       m = path.match(/^\/api\/tasks\/(\d+)\/assign-data$/);
       if (m && method === "POST") {
+        if (user.role !== "data_team_lead") return errRes("Only Data Team Lead can assign Data Members", 403);
         const tid = Number(m[1]);
         const body = JSON.parse(init.body || "{}");
         const uid = Number(body.data_assignee_id);
-        const [tasks, errs, cities] = await Promise.all([sb("update_tasks?select=id,city_id,status,data_assignee_id"), sb("task_errors?target_role=eq.data_team&is_resolved=eq.false"), sb("cities?select=city_id,city_name,state")]);
+        const [tasks, errs, cities, mems] = await Promise.all([sb("update_tasks?select=id,city_id,status,data_lead_id,data_assignee_id"), sb("task_errors?target_role=eq.data_team&is_resolved=eq.false"), sb("cities?select=city_id,city_name,state"), sb(`users?id=eq.${uid}&is_active=eq.true`)]);
         const cur = tasks.find((t) => t.id === tid);
+        const mem = mems[0];
+        if (!cur || cur.data_lead_id !== user.id) return errRes("Task not in your queue", 403);
+        if (!mem || mem.role !== "data_team" || mem.lead_id !== user.id) return errRes("You can only assign Members of your own team", 403);
         const blk = errs.find((e) => {
           const et = tasks.find((t) => t.id === e.task_id);
           return et && et.data_assignee_id === uid && et.id !== tid;
@@ -377,22 +457,105 @@
           return errRes(`Cannot assign new task: member has an unresolved error on Task #${blk.task_id} (${c.city_name || ""}, ${c.state || ""}). Resolve it first.`, 400);
         }
         const newStatus = ["monthly_required", "shp_received"].includes(cur?.status) ? "assigned" : cur?.status;
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_assignee_id: uid, status: newStatus, assigned_at: new Date().toISOString() }) });
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_assignee_id: uid, handoff_holder: "data_team", status: newStatus, assigned_at: new Date().toISOString() }) });
+        await logHandoff(tid, cur.city_id, user, mem, "Data Lead to Data Member");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/data-lead-send-admin$/);
+      if (m && method === "POST") {
+        if (user.role !== "data_team_lead") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb("users?role=eq.admin&is_active=eq.true&limit=1")]);
+        const cur = tasks[0];
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: "admin", submitted_for_qa_at: new Date().toISOString() }) });
+        if (admins[0]) await logHandoff(tid, cur.city_id, user, admins[0], "Data Lead to Admin");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/assign-qa-lead$/);
+      if (m && method === "POST") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const lid = Number(body.lead_id);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${lid}&is_active=eq.true`)]);
+        const cur = tasks[0], lead = leads[0];
+        if (!cur || !lead || lead.role !== "qa_team_lead") return errRes("Invalid QA Team Lead", 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_lead_id: lid, handoff_holder: "qa_team_lead", qa_assigned_at: cur.qa_assigned_at || new Date().toISOString() }) });
+        await logHandoff(tid, cur.city_id, user, lead, "Admin to QA Lead");
         return jsonRes(res[0]);
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/assign-qa$/);
       if (m && method === "POST") {
+        if (user.role !== "qa_team_lead") return errRes("Only QA Team Lead can assign QA Members", 403);
         const tid = Number(m[1]);
         const body = JSON.parse(init.body || "{}");
         const qid = Number(body.qa_assignee_id);
-        const [tasks, errs] = await Promise.all([sb("update_tasks?select=id,qa_assignee_id"), sb("task_errors?target_role=eq.team_lead_qa&is_resolved=eq.false")]);
+        const [tasks, errs, mems] = await Promise.all([sb("update_tasks?select=id,city_id,qa_lead_id,qa_assignee_id"), sb("task_errors?target_role=eq.team_lead_qa&is_resolved=eq.false"), sb(`users?id=eq.${qid}&is_active=eq.true`)]);
+        const cur = tasks.find((t) => t.id === tid);
+        const mem = mems[0];
+        if (!cur || cur.qa_lead_id !== user.id) return errRes("Task not in your QA queue", 403);
+        if (!mem || mem.role !== "team_lead_qa" || mem.lead_id !== user.id) return errRes("You can only assign Members of your own team", 403);
         const blk = errs.find((e) => {
           const et = tasks.find((t) => t.id === e.task_id);
           return et && et.qa_assignee_id === qid && et.id !== tid;
         });
-        if (blk) return errRes(`Cannot assign new QA task: QA Lead has an unresolved QA error on Task #${blk.task_id}.`, 400);
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_assignee_id: qid, qa_assigned_at: new Date().toISOString() }) });
+        if (blk) return errRes(`Cannot assign new QA task: QA Member has an unresolved QA error on Task #${blk.task_id}.`, 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_assignee_id: qid, handoff_holder: "team_lead_qa", qa_assigned_at: new Date().toISOString() }) });
+        await logHandoff(tid, cur.city_id, user, mem, "QA Lead to QA Member");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/qa-lead-send-admin$/);
+      if (m && method === "POST") {
+        if (user.role !== "qa_team_lead") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb("users?role=eq.admin&is_active=eq.true&limit=1")]);
+        const cur = tasks[0];
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "qa_completed", handoff_holder: "admin", qa_completed_at: new Date().toISOString(), db_is_qa_mistake: false }) });
+        if (admins[0]) await logHandoff(tid, cur.city_id, user, admins[0], "QA Lead to Admin");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/assign-db-lead$/);
+      if (m && method === "POST") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const lid = Number(body.lead_id);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${lid}&is_active=eq.true`)]);
+        const cur = tasks[0], lead = leads[0];
+        if (!cur || !lead || lead.role !== "db_team_lead") return errRes("Invalid Database Team Lead", 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ db_lead_id: lid, handoff_holder: "db_team_lead" }) });
+        await logHandoff(tid, cur.city_id, user, lead, "Admin to Database Lead");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/assign-db$/);
+      if (m && method === "POST") {
+        if (user.role !== "db_team_lead") return errRes("Only Database Team Lead can assign DB Members", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const mid = Number(body.db_assignee_id);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${mid}&is_active=eq.true`)]);
+        const cur = tasks[0], mem = mems[0];
+        if (!cur || cur.db_lead_id !== user.id) return errRes("Task not in your DB queue", 403);
+        if (!mem || mem.role !== "db_team" || mem.lead_id !== user.id) return errRes("You can only assign Members of your own team", 403);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ db_assignee_id: mid, handoff_holder: "db_team" }) });
+        await logHandoff(tid, cur.city_id, user, mem, "Database Lead to Database Member");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/db-lead-send-admin$/);
+      if (m && method === "POST") {
+        if (user.role !== "db_team_lead") return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb("users?role=eq.admin&is_active=eq.true&limit=1")]);
+        const cur = tasks[0];
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ handoff_holder: "admin" }) });
+        if (admins[0]) await logHandoff(tid, cur.city_id, user, admins[0], "Database Lead to Admin");
         return jsonRes(res[0]);
       }
 
@@ -439,11 +602,13 @@
         const fd = init.body;
         const cz = fd.get("city_zones") !== null ? Math.max(0, Number(fd.get("city_zones"))) : null;
         const az = fd.get("applied_zones") !== null ? Math.max(0, Number(fd.get("applied_zones"))) : null;
-        const patch = { status: "ready_for_qa", is_on_hold: false, hold_reason: null, submitted_for_qa_at: new Date().toISOString() };
+        const patch = { handoff_holder: "data_team_lead", is_on_hold: false, hold_reason: null, submitted_for_qa_at: new Date().toISOString() };
         if (cz !== null && az !== null) {
           patch.city_zones = cz; patch.applied_zones = az; patch.zones_covered = cz + az;
         }
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        const leadRow = (await sb("users?role=eq.data_team_lead&is_active=eq.true&limit=1"))[0];
+        if (leadRow && res[0]) await logHandoff(tid, res[0].city_id, user, leadRow, "Data Member to Data Lead");
         await sb(`task_files?task_id=eq.${tid}&stage_type=eq.data_team_submission`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
         const upFile = fd.get("file");
         await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "data_team_submission", version_no: 1, original_folder_name: upFile?.name || `task_${tid}_submission.zip`, storage_path: `supabase/task_${tid}/submission`, file_size_bytes: upFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
@@ -485,10 +650,12 @@
         const notes = fd.get("mistakes_notes") || "";
         await sb(`task_errors?task_id=eq.${tid}&is_resolved=eq.false`, { method: "PATCH", body: JSON.stringify({ is_resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) });
         await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "approved", city_zones: t.city_zones, applied_zones: t.applied_zones, zones_covered: t.zones_covered, comments: notes || "QA approved" }) });
-        const patch = { status: "qa_completed", qa_assignee_id: t.qa_assignee_id || user.id, qa_completed_at: new Date().toISOString(), db_is_qa_mistake: false };
+        const patch = { handoff_holder: "qa_team_lead", qa_assignee_id: t.qa_assignee_id || user.id, qa_completed_at: new Date().toISOString(), db_is_qa_mistake: false };
         if (acc !== null && acc !== "") patch.data_accuracy_pct = Number(acc);
         if (notes.trim()) patch.qa_mistakes_notes = notes.trim();
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        const qLeadRow = (await sb("users?role=eq.qa_team_lead&is_active=eq.true&limit=1"))[0];
+        if (qLeadRow && res[0]) await logHandoff(tid, res[0].city_id, user, qLeadRow, "QA Member to QA Lead");
         await sb(`task_files?task_id=eq.${tid}&stage_type=eq.qa_approved`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
         const qaFile = fd.get("file");
         await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "qa_approved", version_no: 1, original_folder_name: qaFile?.name || `task_${tid}_qa_approved.zip`, storage_path: `supabase/task_${tid}/qa_approved`, file_size_bytes: qaFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
@@ -510,9 +677,11 @@
       if (m && method === "POST") {
         const tid = Number(m[1]);
         const body = JSON.parse(init.body || "{}");
-        const patch = { db_updated: true, db_updated_by: user.id, db_updated_at: new Date().toISOString() };
+        const patch = { db_updated: true, db_updated_by: user.id, db_updated_at: new Date().toISOString(), handoff_holder: "db_team_lead" };
         if (body.notes) patch.db_notes = body.notes;
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        const dLeadRow = (await sb("users?role=eq.db_team_lead&is_active=eq.true&limit=1"))[0];
+        if (dLeadRow && res[0]) await logHandoff(tid, res[0].city_id, user, dLeadRow, "Database Member to Database Lead");
         return jsonRes(res[0]);
       }
 
@@ -769,8 +938,9 @@
           if (!info.hasShp) { await logExc(folderKey, "missing_shp_file"); continue; }
           const segs = folderKey.split("_");
           const st = segs[0].toUpperCase();
-          const cname = segs.slice(1).join(" ").toLowerCase();
-          const matchingCities = cities.filter((c) => toStateCode(c.state) === st && String(c.city_name).toLowerCase() === cname);
+          const normName = (v) => String(v || "").toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+          const cname = normName(segs.slice(1).join(" "));
+          const matchingCities = cities.filter((c) => toStateCode(c.state) === st && normName(c.city_name) === cname);
           if (!matchingCities.length) { await logExc(folderKey, "unmatched_city_folder"); continue; }
           const openTask = tasks.find((t) => matchingCities.some((c) => c.city_id === t.city_id) && !t.db_updated);
           if (!openTask) { await logExc(folderKey, "no_open_task_for_city", matchingCities[0].city_id); continue; }

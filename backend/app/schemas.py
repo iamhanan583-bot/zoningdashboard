@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-RoleType = Literal["admin", "data_team", "team_lead_qa", "db_team"]
+RoleType = Literal["admin", "data_team_lead", "data_team", "qa_team_lead", "team_lead_qa", "db_team_lead", "db_team"]
 TaskStatusType = Literal[
     "monthly_required",
     "shp_received",
@@ -26,12 +26,19 @@ class CreateUserRequest(BaseModel):
     email: str = Field(min_length=3, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     password: str = Field(min_length=6)
     role: RoleType
+    lead_id: int | None = None
 
 
 class UpdateUserRequest(BaseModel):
     name: str | None = None
     role: RoleType | None = None
+    lead_id: int | None = None
     is_active: bool | None = None
+    password: str | None = None
+
+
+class AssignLeadRequest(BaseModel):
+    lead_id: int
 
 
 class AssignDataTeamRequest(BaseModel):
@@ -40,6 +47,10 @@ class AssignDataTeamRequest(BaseModel):
 
 class AssignQARequest(BaseModel):
     qa_assignee_id: int
+
+
+class AssignDBRequest(BaseModel):
+    db_assignee_id: int
 
 
 class DataWorkStatusRequest(BaseModel):

@@ -88,3 +88,103 @@ def test_role_download_permissions():
     db_own = next(t for t in db_tasks if t["qa_file_id"])
     assert client.get(f"/api/tasks/{db_own['id']}/files/{db_own['qa_file_id']}/download", headers=h_db).status_code == 200
     assert client.get(f"/api/tasks/{t_with_sub['id']}/files/{t_with_sub['original_file_id']}/download", headers=h_db).status_code == 403
+    assert client.get(f"/api/tasks/{t_with_sub['id']}/files/{t_with_sub['submission_file_id']}/download", headers=h_db).status_code == 403
+
+
+def test_three_lead_handoff_flow_and_history():
+    import io, zipfile
+    def _make_zip(folder: str) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(f"{folder}/zoning.shp", b"SHP")
+            zf.writestr(f"{folder}/zoning.shx", b"SHX")
+            zf.writestr(f"{folder}/zoning.dbf", b"DBF")
+        return buf.getvalue()
+
+    client = TestClient(app)
+
+    def login(email: str, pwd: str, portal: str) -> dict:
+        r = client.post("/api/auth/login", json={"email": email, "password": pwd, "expected_role": portal})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    h_admin = login("admin@zoning.local", "Admin@123", "admin")
+    h_dlead = login("datalead@zoning.local", "DataLead@123", "data_team_lead")
+    h_dmem = login("data5@zoning.local", "Data5@123", "data_team")
+    h_qlead = login("qalead@zoning.local", "QaLead@123", "qa_team_lead")
+    h_qmem = login("qa5@zoning.local", "Qa5@12345", "team_lead_qa")
+    h_blead = login("dblead@zoning.local", "DbLead@123", "db_team_lead")
+    h_bmem = login("dbteam@zoning.local", "Db@12345", "db_team")
+
+    dlead_id = client.get("/api/auth/me", headers=h_dlead).json()["id"]
+    dmem_id = client.get("/api/auth/me", headers=h_dmem).json()["id"]
+    qlead_id = client.get("/api/auth/me", headers=h_qlead).json()["id"]
+    qmem_id = client.get("/api/auth/me", headers=h_qmem).json()["id"]
+    blead_id = client.get("/api/auth/me", headers=h_blead).json()["id"]
+    bmem_id = client.get("/api/auth/me", headers=h_bmem).json()["id"]
+
+    # Create a clean task via Monthly CSV for city 108
+    r_csv = client.post(
+        "/api/imports/monthly-csv",
+        data={"reporting_month": "2026-12"},
+        files={"file": ("m.csv", b"City ID,City Name,County,State\n108,Atlanta,Fulton County,GA\n", "text/csv")},
+        headers=h_admin,
+    )
+    assert r_csv.status_code == 200
+    tasks = client.get("/api/tasks?search=108", headers=h_admin).json()
+    tid = tasks[0]["id"]
+
+    # 1. Admin -> Data Lead -> Data Member -> Data Lead -> Admin
+    assert client.post(f"/api/tasks/{tid}/assign-data", json={"data_assignee_id": dmem_id}, headers=h_admin).status_code == 403
+    assert client.post(f"/api/tasks/{tid}/assign-data-lead", json={"lead_id": dlead_id}, headers=h_admin).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/assign-data", json={"data_assignee_id": dmem_id}, headers=h_dlead).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/work-status", json={"action": "start_process"}, headers=h_dmem).status_code == 200
+    assert client.post(
+        f"/api/tasks/{tid}/submit-updated",
+        files={"file": ("ga_atlanta.zip", _make_zip("ga_atlanta"), "application/zip")},
+        headers=h_dmem,
+    ).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/data-lead-send-admin", headers=h_dlead).status_code == 200
+
+    # 2. Admin -> QA Lead -> QA Member -> QA Lead -> Admin
+    assert client.post(f"/api/tasks/{tid}/assign-qa", json={"qa_assignee_id": qmem_id}, headers=h_admin).status_code == 403
+    assert client.post(f"/api/tasks/{tid}/assign-qa-lead", json={"lead_id": qlead_id}, headers=h_admin).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/assign-qa", json={"qa_assignee_id": qmem_id}, headers=h_qlead).status_code == 200
+    assert client.post(
+        f"/api/tasks/{tid}/qa-approve",
+        files={"file": ("ga_atlanta_qa.zip", _make_zip("ga_atlanta"), "application/zip")},
+        headers=h_qmem,
+    ).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/qa-lead-send-admin", headers=h_qlead).status_code == 200
+
+    # 3. Admin -> DB Lead -> DB Member -> DB Lead -> Admin
+    assert client.post(f"/api/tasks/{tid}/assign-db-lead", json={"lead_id": blead_id}, headers=h_admin).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/assign-db", json={"db_assignee_id": bmem_id}, headers=h_blead).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/db-confirm", json={"notes": "DB live"}, headers=h_bmem).status_code == 200
+    assert client.post(f"/api/tasks/{tid}/db-lead-send-admin", headers=h_blead).status_code == 200
+
+    # Verify full handoff history trail
+    hist = client.get(f"/api/tasks/{tid}/history", headers=h_admin).json()
+    labels = [h["metadata"]["label"] for h in hist if h["event_type"] == "handoff"]
+    assert labels == [
+        "Admin to Data Lead",
+        "Data Lead to Data Member",
+        "Data Member to Data Lead",
+        "Data Lead to Admin",
+        "Admin to QA Lead",
+        "QA Lead to QA Member",
+        "QA Member to QA Lead",
+        "QA Lead to Admin",
+        "Admin to Database Lead",
+        "Database Lead to Database Member",
+        "Database Member to Database Lead",
+        "Database Lead to Admin",
+    ]
+    for h in [x for x in hist if x["event_type"] == "handoff"]:
+        assert h["metadata"]["from_user_name"] and h["metadata"]["to_user_name"] and h["created_at"]
+
+    # Cleanup test task
+    from app.db import get_conn
+    with get_conn() as conn:
+        conn.execute("DELETE FROM update_tasks WHERE id = %s", (tid,))
+        conn.commit()

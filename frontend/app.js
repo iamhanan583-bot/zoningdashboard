@@ -2,7 +2,7 @@ const API = "";
 localStorage.removeItem("zoning_token");
 let TOKEN = sessionStorage.getItem("zoning_token") || "";
 let CURRENT_USER = null;
-let ASSIGNEES = { data_team: [], team_lead_qa: [] };
+let ASSIGNEES = { data_team_lead: [], data_team: [], qa_team_lead: [], team_lead_qa: [], db_team_lead: [], db_team: [] };
 let ACTIVE_TAB = "tracker";
 let FILTER_STATUS_OVERRIDE = "";
 let FILTER_DB_UPDATED_OVERRIDE = "";
@@ -26,8 +26,11 @@ const STATUS_BADGES = {
 
 const ROLE_PORTAL_TITLES = {
   admin: "ZONING DATA WORKFLOW — ADMINISTRATOR PORTAL",
+  data_team_lead: "ZONING DATA WORKFLOW — DATA TEAM LEAD PORTAL",
   data_team: "ZONING DATA WORKFLOW — DATA TEAM PORTAL",
+  qa_team_lead: "ZONING DATA WORKFLOW — QA TEAM LEAD PORTAL",
   team_lead_qa: "ZONING DATA WORKFLOW — QA TEAM PORTAL",
+  db_team_lead: "ZONING DATA WORKFLOW — DATABASE TEAM LEAD PORTAL",
   db_team: "ZONING DATA WORKFLOW — DATABASE TEAM PORTAL",
 };
 
@@ -73,45 +76,55 @@ function logout() {
 
 const ROLE_LABELS = {
   admin: "Admin",
-  data_team: "Data Team",
-  team_lead_qa: "QA Lead",
-  db_team: "Database",
+  data_team_lead: "Data Team Lead",
+  data_team: "Data Member",
+  qa_team_lead: "QA Team Lead",
+  team_lead_qa: "QA Member",
+  db_team_lead: "DB Team Lead",
+  db_team: "DB Member",
 };
 
 function configureRolePortal() {
   const role = CURRENT_USER.role;
   const isAdmin = role === "admin";
+  const isDataLead = role === "data_team_lead";
   const isData = role === "data_team";
+  const isQALead = role === "qa_team_lead";
   const isQA = role === "team_lead_qa";
+  const isDBLead = role === "db_team_lead";
   const isDB = role === "db_team";
+  const isLead = isDataLead || isQALead || isDBLead;
 
   document.getElementById("portal-title").textContent = ROLE_PORTAL_TITLES[role] || "ZONING DATA WORKFLOW DASHBOARD";
   const cleanName = CURRENT_USER.name.replace(/\s*\((Data|QA Lead|DB)\)\s*$/i, "").trim();
-  document.getElementById("user-badge").textContent = isAdmin
+  document.getElementById("user-badge").textContent = (isAdmin || isLead)
     ? `${cleanName} (${ROLE_LABELS[role] || role})`
     : cleanName;
   document.getElementById("sheet-sync-banner").classList.toggle("hidden", !isAdmin);
 
-  // Tabs visibility: Admin sees all; Data, QA, and DB teams see only City Update Tracker
+  // Tabs visibility: Admin sees all; Leads and Members see City Update Tracker
   document.getElementById("tab-cities-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("workload-tab-wrap").classList.toggle("hidden", !isAdmin);
   document.getElementById("tab-workload-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("tab-progress-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("tab-admin-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("btn-sync-sheets").classList.toggle("hidden", !isAdmin);
-  document.getElementById("btn-smart-upload").classList.toggle("hidden", !(isData || isAdmin));
+  document.getElementById("btn-smart-upload").classList.toggle("hidden", !(isData || isDataLead || isAdmin));
 
   // Filter visibility per role
-  document.getElementById("filter-data-assignee").classList.toggle("hidden", !isAdmin);
-  document.getElementById("filter-qa-assignee").classList.toggle("hidden", !isAdmin);
+  document.getElementById("filter-data-assignee").classList.toggle("hidden", !(isAdmin || isDataLead));
+  document.getElementById("filter-qa-assignee").classList.toggle("hidden", !(isAdmin || isQALead));
   document.getElementById("filter-stale").classList.toggle("hidden", !isAdmin);
-  document.getElementById("filter-db-updated").classList.toggle("hidden", !(isAdmin || isDB));
+  document.getElementById("filter-db-updated").classList.toggle("hidden", !(isAdmin || isDBLead || isDB));
 
   // Heading per role
   const headings = {
     admin: "All City Update Tasks",
+    data_team_lead: "Data Team Queue",
     data_team: "My Assigned Tasks",
+    qa_team_lead: "QA Team Queue",
     team_lead_qa: "My Assigned QA Queue",
+    db_team_lead: "Database Team Queue",
     db_team: "QA-Approved Packages",
   };
   document.getElementById("tracker-heading").textContent = headings[role] || "Update Tasks";
@@ -133,15 +146,15 @@ async function initApp() {
     const stateSel = document.getElementById("filter-state");
     stateSel.innerHTML = `<option value="">All States</option>` + states.map((s) => `<option value="${s}">${s}</option>`).join("");
 
-    if (CURRENT_USER.role === "admin") {
+    if (["admin", "data_team_lead", "qa_team_lead", "db_team_lead"].includes(CURRENT_USER.role)) {
       ASSIGNEES = await apiFetch("/api/tasks/assignees");
       document.getElementById("filter-data-assignee").innerHTML =
         `<option value="">All Data Staff</option>` +
-        ASSIGNEES.data_team.map((u) => `<option value="${u.id}">${u.name}</option>`).join("");
+        (ASSIGNEES.data_team || []).map((u) => `<option value="${u.id}">${u.name}</option>`).join("");
 
       document.getElementById("filter-qa-assignee").innerHTML =
-        `<option value="">All QA Leads</option>` +
-        ASSIGNEES.team_lead_qa.map((u) => `<option value="${u.id}">${u.name}</option>`).join("");
+        `<option value="">All QA Staff</option>` +
+        (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${u.id}">${u.name}</option>`).join("");
     }
 
     await refreshAll();
@@ -157,6 +170,7 @@ async function refreshAll() {
     loadCities();
     loadExceptions();
     loadSheetSettings();
+    loadUsersAdmin();
   }
 }
 
@@ -331,22 +345,22 @@ async function loadStats() {
       if (curMonthVal) monthSel.value = curMonthVal;
     }
 
-    if (role === "data_team") {
+    if (role === "data_team" || role === "data_team_lead") {
       cards = [
-        { label: "My Assigned Tasks", val: myTasks.length, sub: "Total assigned", filter: "" },
+        { label: role === "data_team_lead" ? "Data Team Tasks" : "My Assigned Tasks", val: myTasks.length, sub: "Total assigned", filter: "" },
         { label: "Not Started", val: myTasks.filter((t) => t.status === "assigned" && !t.is_on_hold).length, sub: "Assigned only", filter: "assigned" },
         { label: "In Process", val: myTasks.filter((t) => t.status === "in_process" && !t.is_on_hold).length, sub: "Active work", filter: "in_process" },
         { label: "At Hold", val: myTasks.filter((t) => t.is_on_hold).length, sub: "Paused tasks", filter: "at_hold" },
         { label: "Submitted for QA", val: myTasks.filter((t) => t.status === "ready_for_qa").length, sub: "In QA queue", filter: "ready_for_qa" },
         { label: "QA Completed", val: myTasks.filter((t) => t.status === "qa_completed").length, sub: "Approved", filter: "qa_completed" },
       ];
-    } else if (role === "team_lead_qa") {
+    } else if (role === "team_lead_qa" || role === "qa_team_lead") {
       cards = [
-        { label: "My QA Tasks", val: myTasks.length, sub: "Total assigned", filter: "" },
+        { label: role === "qa_team_lead" ? "QA Team Tasks" : "My QA Tasks", val: myTasks.length, sub: "Total assigned", filter: "" },
         { label: "Pending QA Review", val: myTasks.filter((t) => t.status === "ready_for_qa").length, sub: "Ready for QA", filter: "ready_for_qa" },
         { label: "QA Completed", val: myTasks.filter((t) => t.status === "qa_completed").length, sub: "Approved", filter: "qa_completed" },
       ];
-    } else if (role === "db_team") {
+    } else if (role === "db_team" || role === "db_team_lead") {
       cards = [
         { label: "QA-Approved", val: myTasks.length, sub: "Ready for DB", filter: "" },
         { label: "Pending DB Update", val: myTasks.filter((t) => !t.db_updated).length, sub: "Needs confirmation", filter: "db_pending" },
@@ -586,13 +600,13 @@ function buildDownloadDropdown(t) {
   const role = CURRENT_USER.role;
   const items = [];
 
-  if (t.original_file_id && ["admin", "data_team"].includes(role)) {
+  if (t.original_file_id && ["admin", "data_team_lead", "data_team"].includes(role)) {
     items.push({ id: t.original_file_id, label: "Original SHP" });
   }
-  if (t.submission_file_id && ["admin", "team_lead_qa"].includes(role)) {
+  if (t.submission_file_id && ["admin", "data_team_lead", "qa_team_lead", "team_lead_qa"].includes(role)) {
     items.push({ id: t.submission_file_id, label: "Updated Submission" });
   }
-  if (t.qa_file_id && ["admin", "db_team"].includes(role)) {
+  if (t.qa_file_id && ["admin", "qa_team_lead", "db_team_lead", "db_team"].includes(role)) {
     items.push({ id: t.qa_file_id, label: "QA Approved ZIP" });
   }
 
@@ -674,8 +688,16 @@ function buildTaskActions(t) {
   const btns = [];
 
   if (role === "admin" && ["monthly_required", "shp_received", "assigned", "in_process"].includes(t.status)) {
-    const opts = ASSIGNEES.data_team.map((u) => `<option value="${u.id}" ${t.data_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignData(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Data...</option>${opts}</select>`);
+    const lopts = (ASSIGNEES.data_team_lead || []).map((u) => `<option value="${u.id}" ${t.data_lead_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
+    btns.push(`<select onchange="assignDataLead(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Data Lead...</option>${lopts}</select>`);
+  }
+
+  if (role === "data_team_lead" && ["monthly_required", "shp_received", "assigned", "in_process"].includes(t.status)) {
+    const opts = (ASSIGNEES.data_team || []).map((u) => `<option value="${u.id}" ${t.data_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
+    btns.push(`<select onchange="assignData(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Member...</option>${opts}</select>`);
+    if (t.handoff_holder === "data_team_lead" && t.submission_file_id) {
+      btns.push(`<button onclick="dataLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
+    }
   }
 
   btns.push(buildDownloadDropdown(t));
@@ -695,28 +717,52 @@ function buildTaskActions(t) {
       } else {
         btns.push(`<button onclick="workStatus(${t.id}, 'resume')" class="px-2 py-1 text-xs bg-sky-600 text-white rounded">Resume</button>`);
       }
-      btns.push(`<button onclick="openTaskUploadModal(${t.id}, 'submit-updated', '${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}')" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit QA</button>`);
+      if (role === "data_team") {
+        btns.push(`<button onclick="openTaskUploadModal(${t.id}, 'submit-updated', '${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}')" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit to Lead</button>`);
+      }
     }
   }
 
   if (role === "admin" && t.status === "ready_for_qa") {
-    const qopts = ASSIGNEES.team_lead_qa.map((u) => `<option value="${u.id}" ${t.qa_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignQA(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA...</option>${qopts}</select>`);
+    const qlopts = (ASSIGNEES.qa_team_lead || []).map((u) => `<option value="${u.id}" ${t.qa_lead_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
+    btns.push(`<select onchange="assignQALead(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Lead...</option>${qlopts}</select>`);
   }
 
-  if ((role === "team_lead_qa" || role === "admin") && t.status === "ready_for_qa") {
+  if (role === "qa_team_lead" && t.status === "ready_for_qa") {
+    const qopts = (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${u.id}" ${t.qa_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
+    btns.push(`<select onchange="assignQA(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Member...</option>${qopts}</select>`);
+    if (t.handoff_holder === "qa_team_lead" && t.qa_file_id) {
+      btns.push(`<button onclick="qaLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
+    }
+  }
+
+  if (role === "team_lead_qa" && t.status === "ready_for_qa") {
     btns.push(`<button onclick="openQAReviewModal(${t.id})" class="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded">QA Review</button>`);
   }
 
-  if ((role === "db_team" || role === "admin") && t.status === "qa_completed" && !t.db_updated) {
+  if (role === "admin" && t.status === "qa_completed" && !t.db_updated) {
+    const dblopts = (ASSIGNEES.db_team_lead || []).map((u) => `<option value="${u.id}" ${t.db_lead_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
+    btns.push(`<select onchange="assignDBLead(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign DB Lead...</option>${dblopts}</select>`);
+  }
+
+  if (role === "db_team_lead" && t.status === "qa_completed") {
+    if (!t.db_updated) {
+      const dbmopts = (ASSIGNEES.db_team || []).map((u) => `<option value="${u.id}" ${t.db_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
+      btns.push(`<select onchange="assignDB(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign DB Member...</option>${dbmopts}</select>`);
+    } else if (t.handoff_holder === "db_team_lead") {
+      btns.push(`<button onclick="dbLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
+    }
+  }
+
+  if (role === "db_team" && t.status === "qa_completed" && !t.db_updated) {
     btns.push(`<button onclick="openDBCommentModal(${t.id}, 'return')" class="px-2 py-1 text-xs bg-red-600 hover:bg-red-700 text-white rounded">Return to QA</button>`);
     btns.push(`<button onclick="openDBCommentModal(${t.id}, 'confirm')" class="px-2 py-1 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded">Confirm DB</button>`);
   }
 
   const canDismiss =
-    ((role === "admin" || role === "db_team") && t.db_updated) ||
-    (role === "team_lead_qa" && t.status === "qa_completed") ||
-    (role === "data_team" && ["ready_for_qa", "qa_completed"].includes(t.status));
+    ((role === "admin" || role === "db_team" || role === "db_team_lead") && t.db_updated) ||
+    ((role === "team_lead_qa" || role === "qa_team_lead") && t.status === "qa_completed") ||
+    ((role === "data_team" || role === "data_team_lead") && ["ready_for_qa", "qa_completed"].includes(t.status));
 
   if (canDismiss && !t.is_dismissed) {
     btns.push(`<button onclick="dismissTask(${t.id})" title="Remove from active list (history preserved)" class="px-2 py-1 text-xs font-bold bg-slate-200 hover:bg-red-100 text-slate-700 hover:text-red-700 rounded">&times;</button>`);
@@ -732,6 +778,89 @@ window.updateTaskChangeType = async (taskId, changeType) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ change_type: changeType || null }),
     });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.assignDataLead = async (taskId, leadId) => {
+  if (!leadId) return;
+  try {
+    await apiFetch(`/api/tasks/${taskId}/assign-data-lead`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lead_id: Number(leadId) }),
+    });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.dataLeadSendAdmin = async (taskId) => {
+  try {
+    await apiFetch(`/api/tasks/${taskId}/data-lead-send-admin`, { method: "POST" });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.assignQALead = async (taskId, leadId) => {
+  if (!leadId) return;
+  try {
+    await apiFetch(`/api/tasks/${taskId}/assign-qa-lead`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lead_id: Number(leadId) }),
+    });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.qaLeadSendAdmin = async (taskId) => {
+  try {
+    await apiFetch(`/api/tasks/${taskId}/qa-lead-send-admin`, { method: "POST" });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.assignDBLead = async (taskId, leadId) => {
+  if (!leadId) return;
+  try {
+    await apiFetch(`/api/tasks/${taskId}/assign-db-lead`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lead_id: Number(leadId) }),
+    });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.assignDB = async (taskId, userId) => {
+  if (!userId) return;
+  try {
+    await apiFetch(`/api/tasks/${taskId}/assign-db`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ db_assignee_id: Number(userId) }),
+    });
+    refreshAll();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.dbLeadSendAdmin = async (taskId) => {
+  try {
+    await apiFetch(`/api/tasks/${taskId}/db-lead-send-admin`, { method: "POST" });
     refreshAll();
   } catch (e) {
     alert(e.message);
@@ -1500,7 +1629,13 @@ window.openCityModal = async (cityId) => {
           .map((q) => `<div class="text-xs text-slate-600">QA (${formatUnderscoreText(q.decision)}) by ${q.qa_user_name || "QA"}: ${q.comments || "—"}</div>`)
           .join("");
         const timelineHtml = t.timeline
-          .map((ev) => `<li class="text-xs text-slate-600"><span class="font-mono text-slate-400">${fmtDate(ev.created_at)}</span> — <strong>${formatUnderscoreText(ev.event_type)}</strong> by ${ev.actor_name || "System"}</li>`)
+          .map((ev) => {
+            if (ev.event_type === "handoff") {
+              const lbl = ev.metadata?.label || "Handoff";
+              return `<li class="text-xs text-slate-700"><span class="font-mono text-slate-400">${fmtDate(ev.created_at)}</span> — <strong>${lbl}</strong>: ${ev.old_value || ""} → ${ev.new_value || ""}</li>`;
+            }
+            return `<li class="text-xs text-slate-600"><span class="font-mono text-slate-400">${fmtDate(ev.created_at)}</span> — <strong>${formatUnderscoreText(ev.event_type)}</strong> by ${ev.actor_name || "System"}</li>`;
+          })
           .join("");
 
         return `<div class="border border-slate-200 rounded-xl p-4 space-y-2">
@@ -1795,5 +1930,111 @@ document.getElementById("btn-download-progress").onclick = async () => {
     alert(e.message);
   }
 };
+
+async function loadUsersAdmin() {
+  const tbody = document.getElementById("users-admin-tbody");
+  if (!tbody) return;
+  try {
+    const users = await apiFetch("/api/auth/users");
+    const leads = users.filter((u) => ["data_team_lead", "qa_team_lead", "db_team_lead"].includes(u.role));
+    const leadSel = document.getElementById("usr-lead-id");
+    if (leadSel) {
+      leadSel.innerHTML = `<option value="">No Lead (for Leads)</option>` + leads.map((l) => `<option value="${l.id}">${l.name} (${ROLE_LABELS[l.role] || l.role})</option>`).join("");
+    }
+    tbody.innerHTML = users
+      .map((u) => {
+        const isMember = ["data_team", "team_lead_qa", "db_team"].includes(u.role);
+        const targetLeadRole = u.role === "data_team" ? "data_team_lead" : u.role === "team_lead_qa" ? "qa_team_lead" : u.role === "db_team" ? "db_team_lead" : null;
+        const matchingLeads = leads.filter((l) => l.role === targetLeadRole);
+        const leadCell = isMember
+          ? `<select onchange="updateUserLead(${u.id}, this.value)" class="px-2 py-1 text-xs border rounded bg-white"><option value="">Unlinked</option>${matchingLeads.map((l) => `<option value="${l.id}" ${u.lead_id === l.id ? "selected" : ""}>${l.name}</option>`).join("")}</select>`
+          : `<span class="text-slate-400">—</span>`;
+        const statusCls = u.is_active ? "text-emerald-700 font-semibold" : "text-red-600 font-semibold";
+        return `<tr>
+          <td class="px-3 py-2 font-medium">${u.name}</td>
+          <td class="px-3 py-2 text-slate-600">${u.email}</td>
+          <td class="px-3 py-2">${ROLE_LABELS[u.role] || u.role}</td>
+          <td class="px-3 py-2">${leadCell}</td>
+          <td class="px-3 py-2 ${statusCls}">${u.is_active ? "Active" : "Inactive"}</td>
+          <td class="px-3 py-2 text-right space-x-1">
+            ${u.role !== "admin" ? `<button type="button" onclick="editUserName(${u.id}, '${u.name.replace(/'/g, "")}')" class="px-2 py-1 text-xs border rounded hover:bg-slate-50">Edit</button><button type="button" onclick="toggleUserActive(${u.id}, ${!u.is_active})" class="px-2 py-1 text-xs rounded ${u.is_active ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}">${u.is_active ? "Deactivate" : "Activate"}</button>` : `<span class="text-slate-400">—</span>`}
+          </td>
+        </tr>`;
+      })
+      .join("");
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+window.toggleUserActive = async (userId, nextActive) => {
+  try {
+    await apiFetch(`/api/auth/users/${userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ is_active: nextActive }),
+    });
+    ASSIGNEES = await apiFetch("/api/tasks/assignees");
+    loadUsersAdmin();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.updateUserLead = async (userId, leadId) => {
+  try {
+    await apiFetch(`/api/auth/users/${userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lead_id: leadId ? Number(leadId) : null }),
+    });
+    loadUsersAdmin();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+window.editUserName = async (userId, currentName) => {
+  const name = prompt("Enter updated name:", currentName);
+  if (!name || !name.trim()) return;
+  try {
+    await apiFetch(`/api/auth/users/${userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    ASSIGNEES = await apiFetch("/api/tasks/assignees");
+    loadUsersAdmin();
+  } catch (e) {
+    alert(e.message);
+  }
+};
+
+const btnCreateUser = document.getElementById("btn-create-user");
+if (btnCreateUser) {
+  btnCreateUser.onclick = async () => {
+    const name = document.getElementById("usr-name").value.trim();
+    const email = document.getElementById("usr-email").value.trim();
+    const password = document.getElementById("usr-password").value;
+    const role = document.getElementById("usr-role").value;
+    const leadVal = document.getElementById("usr-lead-id").value;
+    if (!name || !email || password.length < 6) return alert("Enter name, valid email, and password (min 6 chars).");
+    try {
+      await apiFetch("/api/auth/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, password, role, lead_id: leadVal ? Number(leadVal) : null }),
+      });
+      document.getElementById("usr-name").value = "";
+      document.getElementById("usr-email").value = "";
+      document.getElementById("usr-password").value = "";
+      ASSIGNEES = await apiFetch("/api/tasks/assignees");
+      loadUsersAdmin();
+      refreshAll();
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+}
 
 initApp();

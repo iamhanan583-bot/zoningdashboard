@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS users (
     name VARCHAR(150) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role VARCHAR(32) NOT NULL CHECK (role IN ('admin', 'data_team', 'team_lead_qa', 'db_team')),
+    role VARCHAR(32) NOT NULL CHECK (role IN ('admin', 'data_team_lead', 'data_team', 'qa_team_lead', 'team_lead_qa', 'db_team_lead', 'db_team')),
+    lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -59,8 +60,13 @@ CREATE TABLE IF NOT EXISTS update_tasks (
     is_on_hold BOOLEAN NOT NULL DEFAULT FALSE, -- ORANGE overlay when assigned/in_process
     hold_reason TEXT,
     hold_started_at TIMESTAMPTZ,
+    data_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     data_assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    qa_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     qa_assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    db_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    db_assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    handoff_holder VARCHAR(32) NOT NULL DEFAULT 'admin',
     db_downloaded_at TIMESTAMPTZ,
     db_downloaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     db_updated BOOLEAN NOT NULL DEFAULT FALSE,
@@ -193,3 +199,13 @@ INSERT INTO app_settings (key, value) VALUES
     ('google_sheet_tab', 'Sheet1'),
     ('google_sheet_sync_interval_minutes', '30')
 ON CONFLICT (key) DO NOTHING;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'data_team_lead', 'data_team', 'qa_team_lead', 'team_lead_qa', 'db_team_lead', 'db_team'));
+
+ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS data_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS qa_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS db_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS db_assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS handoff_holder VARCHAR(32) NOT NULL DEFAULT 'admin';

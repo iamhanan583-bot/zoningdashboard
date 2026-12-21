@@ -346,6 +346,45 @@
         </div>
 
         <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-slate-800">Team & Lead Management</h3>
+            <button type="button" onclick="loadUsersAdmin()" class="px-3 py-1 text-xs border rounded-lg hover:bg-slate-50">Refresh Users</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-6 gap-2">
+            <input id="usr-name" type="text" placeholder="Full Name" class="px-3 py-2 text-xs border rounded-lg" />
+            <input id="usr-email" type="email" placeholder="Email" class="px-3 py-2 text-xs border rounded-lg" />
+            <input id="usr-password" type="password" placeholder="Password (min 6)" class="px-3 py-2 text-xs border rounded-lg" />
+            <select id="usr-role" class="px-3 py-2 text-xs border rounded-lg bg-white">
+              <option value="data_team_lead">Data Team Lead</option>
+              <option value="data_team">Data Team Member</option>
+              <option value="qa_team_lead">QA Team Lead</option>
+              <option value="team_lead_qa">QA Team Member</option>
+              <option value="db_team_lead">Database Team Lead</option>
+              <option value="db_team">Database Team Member</option>
+            </select>
+            <select id="usr-lead-id" class="px-3 py-2 text-xs border rounded-lg bg-white">
+              <option value="">No Lead (for Leads)</option>
+            </select>
+            <button type="button" id="btn-create-user" class="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg">Create User</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-50 text-slate-600 uppercase border-b">
+                <tr>
+                  <th class="px-3 py-2">Name</th>
+                  <th class="px-3 py-2">Email</th>
+                  <th class="px-3 py-2">Role</th>
+                  <th class="px-3 py-2">Linked Lead</th>
+                  <th class="px-3 py-2">Status</th>
+                  <th class="px-3 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="users-admin-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
           <h3 class="font-bold text-slate-800">Google Sheets Integration Settings</h3>
           <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
             <input id="gs-sheet-id" type="text" placeholder="Google Sheet ID" class="px-3 py-2 text-xs border rounded-lg md:col-span-2" />

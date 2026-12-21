@@ -257,10 +257,25 @@ def test_qa_zones_and_monthly_progress_sums():
     other_task = next(t for t in all_tasks if t["id"] != target["id"])
     akhan_id = target["data_assignee_id"]
 
-    blocked = client.post(
+    # Admin cannot assign directly to a Member
+    assert client.post(
         f"/api/tasks/{other_task['id']}/assign-data",
         json={"data_assignee_id": akhan_id},
         headers=h_admin,
+    ).status_code == 403
+
+    h_data_lead = _login(client, "datalead@zoning.local", "DataLead@123")
+    dlead_id = client.get("/api/auth/me", headers=h_data_lead).json()["id"]
+    assert client.post(
+        f"/api/tasks/{other_task['id']}/assign-data-lead",
+        json={"lead_id": dlead_id},
+        headers=h_admin,
+    ).status_code == 200
+
+    blocked = client.post(
+        f"/api/tasks/{other_task['id']}/assign-data",
+        json={"data_assignee_id": akhan_id},
+        headers=h_data_lead,
     )
     assert blocked.status_code == 400
 

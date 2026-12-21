@@ -10,6 +10,8 @@ from ..db import get_db
 from ..schemas import (
     AccuracyUpdateRequest,
     AssignDataTeamRequest,
+    AssignDBRequest,
+    AssignLeadRequest,
     AssignQARequest,
     ChangeTypeUpdateRequest,
     DataWorkStatusRequest,
@@ -27,17 +29,58 @@ from ..services.file_service import match_city_from_state_city, parse_state_city
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 
+def _log_handoff(
+    conn: psycopg.Connection,
+    task_id: int,
+    city_id: str,
+    from_user: dict,
+    to_user: dict,
+    label: str,
+) -> None:
+    log_event(
+        conn,
+        task_id=task_id,
+        city_id=city_id,
+        actor_id=from_user["id"],
+        event_type="handoff",
+        old_value=f"{from_user['name']} ({from_user['role']})",
+        new_value=f"{to_user['name']} ({to_user['role']})",
+        metadata={
+            "from_user_id": from_user["id"],
+            "from_user_name": from_user["name"],
+            "from_role": from_user["role"],
+            "to_user_id": to_user["id"],
+            "to_user_name": to_user["name"],
+            "to_role": to_user["role"],
+            "label": label,
+        },
+    )
+
+
 @router.get("/assignees")
 def list_assignees(
-    _: dict = Depends(require_roles("admin")),
+    user: dict = Depends(require_roles("admin", "data_team_lead", "qa_team_lead", "db_team_lead")),
     conn: psycopg.Connection = Depends(get_db),
 ):
     rows = conn.execute(
-        "SELECT id, name, email, role FROM users WHERE is_active = TRUE AND role IN ('data_team', 'team_lead_qa') ORDER BY name"
+        """
+        SELECT id, name, email, role, lead_id
+        FROM users
+        WHERE is_active = TRUE
+          AND role IN ('data_team_lead', 'data_team', 'qa_team_lead', 'team_lead_qa', 'db_team_lead', 'db_team')
+        ORDER BY name
+        """
     ).fetchall()
+    all_rows = [dict(r) for r in rows]
+    uid = user["id"]
+    role = user["role"]
     return {
-        "data_team": [dict(r) for r in rows if r["role"] == "data_team"],
-        "team_lead_qa": [dict(r) for r in rows if r["role"] == "team_lead_qa"],
+        "data_team_lead": [r for r in all_rows if r["role"] == "data_team_lead"],
+        "qa_team_lead": [r for r in all_rows if r["role"] == "qa_team_lead"],
+        "db_team_lead": [r for r in all_rows if r["role"] == "db_team_lead"],
+        "data_team": [r for r in all_rows if r["role"] == "data_team" and (role != "data_team_lead" or r["lead_id"] == uid)],
+        "team_lead_qa": [r for r in all_rows if r["role"] == "team_lead_qa" and (role != "qa_team_lead" or r["lead_id"] == uid)],
+        "db_team": [r for r in all_rows if r["role"] == "db_team" and (role != "db_team_lead" or r["lead_id"] == uid)],
     }
 
 
@@ -122,14 +165,24 @@ def list_tasks(
         params.extend([term, term])
 
     # Strict role-scoped visibility for non-admin portals
-    if user["role"] == "data_team":
+    if user["role"] == "data_team_lead":
+        where.append("(t.data_lead_id = %s OR t.data_assignee_id IN (SELECT id FROM users WHERE lead_id = %s))")
+        params.extend([user["id"], user["id"]])
+    elif user["role"] == "data_team":
         where.append("t.data_assignee_id = %s")
         params.append(user["id"])
+    elif user["role"] == "qa_team_lead":
+        where.append("(t.qa_lead_id = %s OR t.qa_assignee_id IN (SELECT id FROM users WHERE lead_id = %s))")
+        params.extend([user["id"], user["id"]])
     elif user["role"] == "team_lead_qa":
         where.append("t.qa_assignee_id = %s")
         params.append(user["id"])
+    elif user["role"] == "db_team_lead":
+        where.append("(t.db_lead_id = %s OR t.db_assignee_id IN (SELECT id FROM users WHERE lead_id = %s))")
+        params.extend([user["id"], user["id"]])
     elif user["role"] == "db_team":
-        where.append("t.status = 'qa_completed'")
+        where.append("t.db_assignee_id = %s")
+        params.append(user["id"])
 
     if not include_dismissed:
         where.append("NOT EXISTS (SELECT 1 FROM task_dismissals td WHERE td.task_id = t.id AND td.user_id = %s)")
@@ -144,8 +197,12 @@ def list_tasks(
             c.overlay_status,
             c.overlay_modified_date,
             c.latest_modified_date,
+            dl.name AS data_lead_name,
             du.name AS data_assignee_name,
+            ql.name AS qa_lead_name,
             qu.name AS qa_assignee_name,
+            dbl.name AS db_lead_name,
+            dbm.name AS db_assignee_name,
             dbu.name AS db_updated_by_name,
             orig.id AS original_file_id,
             sub.id AS submission_file_id,
@@ -157,8 +214,12 @@ def list_tasks(
             (SELECT COUNT(*) FROM task_errors te WHERE te.task_id = t.id) AS total_errors_count
         FROM update_tasks t
         JOIN cities c ON c.city_id = t.city_id
+        LEFT JOIN users dl ON dl.id = t.data_lead_id
         LEFT JOIN users du ON du.id = t.data_assignee_id
+        LEFT JOIN users ql ON ql.id = t.qa_lead_id
         LEFT JOIN users qu ON qu.id = t.qa_assignee_id
+        LEFT JOIN users dbl ON dbl.id = t.db_lead_id
+        LEFT JOIN users dbm ON dbm.id = t.db_assignee_id
         LEFT JOIN users dbu ON dbu.id = t.db_updated_by
         LEFT JOIN LATERAL (
             SELECT id FROM task_files WHERE task_id = t.id AND stage_type = 'original_shp' AND is_latest = TRUE LIMIT 1
@@ -197,6 +258,15 @@ def detect_open_tasks_for_folder(
     city = matches[0]
     where = ["t.city_id = %s", "t.status IN ('assigned', 'in_process')"]
     params: list = [city["city_id"]]
+    if user["role"] == "data_team_lead":
+        if file_row["stage_type"] not in ("original_shp", "data_team_submission"):
+            raise HTTPException(status_code=403, detail="Access denied: Data Team Lead can only download Original SHP or Data submissions")
+    if user["role"] == "qa_team_lead":
+        if file_row["stage_type"] not in ("data_team_submission", "qa_approved"):
+            raise HTTPException(status_code=403, detail="Access denied: QA Team Lead can only download Data submissions or QA-approved files")
+    if user["role"] == "db_team_lead":
+        if file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved":
+            raise HTTPException(status_code=403, detail="Access denied: Database Team Lead can only download QA-approved packages")
     if user["role"] == "data_team":
         where.append("t.data_assignee_id = %s")
         params.append(user["id"])
@@ -214,24 +284,80 @@ def detect_open_tasks_for_folder(
     return {"city": city, "open_tasks": [dict(t) for t in tasks]}
 
 
-@router.post("/{task_id}/assign-data")
-def assign_data_team(
+@router.get("/{task_id}/history")
+def get_task_history(
     task_id: int,
-    payload: AssignDataTeamRequest,
+    user: dict = Depends(get_current_user),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    rows = conn.execute(
+        """
+        SELECT te.*, u.name AS actor_name, u.role AS actor_role
+        FROM task_events te
+        LEFT JOIN users u ON u.id = te.actor_id
+        WHERE te.task_id = %s
+        ORDER BY te.created_at ASC, te.id ASC
+        """,
+        (task_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@router.post("/{task_id}/assign-data-lead")
+def assign_data_lead(
+    task_id: int,
+    payload: AssignLeadRequest,
     user: dict = Depends(require_roles("admin")),
     conn: psycopg.Connection = Depends(get_db),
 ):
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    if user["role"] == "team_lead_qa" and task["qa_assignee_id"] != user["id"]:
-        raise HTTPException(status_code=403, detail="Task is not assigned to you for QA")
-    assignee = conn.execute(
+    lead = conn.execute(
         "SELECT id, name, role FROM users WHERE id = %s AND is_active = TRUE",
+        (payload.lead_id,),
+    ).fetchone()
+    if not lead or lead["role"] != "data_team_lead":
+        raise HTTPException(status_code=400, detail="Invalid active Data Team Lead")
+
+    new_status = "assigned" if task["status"] in ("monthly_required", "shp_received") else task["status"]
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET data_lead_id = %s,
+            handoff_holder = 'data_team_lead',
+            status = %s,
+            assigned_at = COALESCE(assigned_at, NOW()),
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (lead["id"], new_status, task_id),
+    ).fetchone()
+    _log_handoff(conn, task_id, task["city_id"], user, dict(lead), "Admin to Data Lead")
+    return dict(updated)
+
+
+@router.post("/{task_id}/assign-data")
+def assign_data_team(
+    task_id: int,
+    payload: AssignDataTeamRequest,
+    user: dict = Depends(require_roles("data_team_lead")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["data_lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task is not assigned to your Data Team Lead queue")
+    assignee = conn.execute(
+        "SELECT id, name, role, lead_id FROM users WHERE id = %s AND is_active = TRUE",
         (payload.data_assignee_id,),
     ).fetchone()
     if not assignee or assignee["role"] != "data_team":
         raise HTTPException(status_code=400, detail="Invalid active Data Team member")
+    if assignee["lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You can only assign tasks to Members of your own team")
 
     # Block assigning a new task if the member has unresolved errors on an existing task
     blocking = conn.execute(
@@ -260,6 +386,7 @@ def assign_data_team(
         """
         UPDATE update_tasks
         SET data_assignee_id = %s,
+            handoff_holder = 'data_team',
             status = %s,
             assigned_at = COALESCE(assigned_at, NOW()),
             updated_at = NOW()
@@ -269,6 +396,7 @@ def assign_data_team(
         (assignee["id"], new_status, task_id),
     ).fetchone()
 
+    _log_handoff(conn, task_id, task["city_id"], user, dict(assignee), "Data Lead to Data Member")
     log_event(
         conn,
         task_id=task_id,
@@ -508,7 +636,7 @@ async def submit_updated_folder(
     updated = conn.execute(
         """
         UPDATE update_tasks
-        SET status = 'ready_for_qa',
+        SET handoff_holder = 'data_team_lead',
             is_on_hold = FALSE,
             submitted_for_qa_at = NOW(),
             city_zones = %s,
@@ -521,6 +649,14 @@ async def submit_updated_folder(
         (cz, az, zc, task_id),
     ).fetchone()
 
+    lead_row = None
+    if task["data_lead_id"]:
+        lead_row = conn.execute("SELECT id, name, role FROM users WHERE id = %s", (task["data_lead_id"],)).fetchone()
+    if not lead_row:
+        lead_row = conn.execute("SELECT id, name, role FROM users WHERE role = 'data_team_lead' AND is_active = TRUE LIMIT 1").fetchone()
+    if lead_row:
+        _log_handoff(conn, task_id, task["city_id"], user, dict(lead_row), "Data Member to Data Lead")
+
     log_event(
         conn,
         task_id=task_id,
@@ -528,30 +664,93 @@ async def submit_updated_folder(
         actor_id=user["id"],
         event_type="updated_folder_submitted",
         old_value=task["status"],
-        new_value="ready_for_qa",
+        new_value="data_team_lead",
         metadata={"file_id": saved["id"], "version": saved["version_no"], "folder": folder_name, "zones_covered": zc},
     )
     return {"task": dict(updated), "file": saved}
 
 
-@router.post("/{task_id}/assign-qa")
-def assign_qa_person(
+@router.post("/{task_id}/data-lead-send-admin")
+def data_lead_send_to_admin(
     task_id: int,
-    payload: AssignQARequest,
+    user: dict = Depends(require_roles("data_team_lead")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["data_lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task does not belong to your Data team")
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET status = 'ready_for_qa',
+            handoff_holder = 'admin',
+            submitted_for_qa_at = COALESCE(submitted_for_qa_at, NOW()),
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (task_id,),
+    ).fetchone()
+    admin_row = conn.execute("SELECT id, name, role FROM users WHERE role = 'admin' AND is_active = TRUE ORDER BY id LIMIT 1").fetchone()
+    if admin_row:
+        _log_handoff(conn, task_id, task["city_id"], user, dict(admin_row), "Data Lead to Admin")
+    return dict(updated)
+
+
+@router.post("/{task_id}/assign-qa-lead")
+def assign_qa_lead(
+    task_id: int,
+    payload: AssignLeadRequest,
     user: dict = Depends(require_roles("admin")),
     conn: psycopg.Connection = Depends(get_db),
 ):
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    if user["role"] == "team_lead_qa" and task["qa_assignee_id"] != user["id"]:
-        raise HTTPException(status_code=403, detail="Task is not assigned to you for QA")
-    qa_user = conn.execute(
+    lead = conn.execute(
         "SELECT id, name, role FROM users WHERE id = %s AND is_active = TRUE",
+        (payload.lead_id,),
+    ).fetchone()
+    if not lead or lead["role"] != "qa_team_lead":
+        raise HTTPException(status_code=400, detail="Invalid active QA Team Lead")
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET qa_lead_id = %s,
+            handoff_holder = 'qa_team_lead',
+            qa_assigned_at = COALESCE(qa_assigned_at, NOW()),
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (lead["id"], task_id),
+    ).fetchone()
+    _log_handoff(conn, task_id, task["city_id"], user, dict(lead), "Admin to QA Lead")
+    return dict(updated)
+
+
+@router.post("/{task_id}/assign-qa")
+def assign_qa_person(
+    task_id: int,
+    payload: AssignQARequest,
+    user: dict = Depends(require_roles("qa_team_lead")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["qa_lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task is not assigned to your QA Team Lead queue")
+    qa_user = conn.execute(
+        "SELECT id, name, role, lead_id FROM users WHERE id = %s AND is_active = TRUE",
         (payload.qa_assignee_id,),
     ).fetchone()
     if not qa_user or qa_user["role"] != "team_lead_qa":
-        raise HTTPException(status_code=400, detail="Invalid active Team Lead / QA user")
+        raise HTTPException(status_code=400, detail="Invalid active QA Team member")
+    if qa_user["lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You can only assign tasks to Members of your own team")
 
     # Block assigning a new QA task if the QA Lead has unresolved QA errors
     blocking = conn.execute(
@@ -579,6 +778,7 @@ def assign_qa_person(
         """
         UPDATE update_tasks
         SET qa_assignee_id = %s,
+            handoff_holder = 'team_lead_qa',
             qa_assigned_at = COALESCE(qa_assigned_at, NOW()),
             updated_at = NOW()
         WHERE id = %s
@@ -587,6 +787,7 @@ def assign_qa_person(
         (qa_user["id"], task_id),
     ).fetchone()
 
+    _log_handoff(conn, task_id, task["city_id"], user, dict(qa_user), "QA Lead to QA Member")
     log_event(
         conn,
         task_id=task_id,
@@ -703,7 +904,7 @@ async def qa_approve_and_upload(
     updated = conn.execute(
         """
         UPDATE update_tasks
-        SET status = 'qa_completed',
+        SET handoff_holder = 'qa_team_lead',
             qa_assignee_id = COALESCE(qa_assignee_id, %s),
             qa_completed_at = NOW(),
             city_zones = %s,
@@ -719,17 +920,55 @@ async def qa_approve_and_upload(
         (user["id"], cz, az, zc, data_accuracy_pct, clean_notes, task_id),
     ).fetchone()
 
+    qa_lead_row = None
+    if task["qa_lead_id"]:
+        qa_lead_row = conn.execute("SELECT id, name, role FROM users WHERE id = %s", (task["qa_lead_id"],)).fetchone()
+    if not qa_lead_row:
+        qa_lead_row = conn.execute("SELECT id, name, role FROM users WHERE role = 'qa_team_lead' AND is_active = TRUE LIMIT 1").fetchone()
+    if qa_lead_row:
+        _log_handoff(conn, task_id, task["city_id"], user, dict(qa_lead_row), "QA Member to QA Lead")
+
     log_event(
         conn,
         task_id=task_id,
         city_id=task["city_id"],
         actor_id=user["id"],
-        event_type="qa_completed",
+        event_type="qa_member_approved",
         old_value=task["status"],
-        new_value="qa_completed",
+        new_value="qa_team_lead",
         metadata={"file_id": saved["id"], "version": saved["version_no"], "data_accuracy_pct": data_accuracy_pct},
     )
     return {"task": dict(updated), "file": saved}
+
+
+@router.post("/{task_id}/qa-lead-send-admin")
+def qa_lead_send_to_admin(
+    task_id: int,
+    user: dict = Depends(require_roles("qa_team_lead")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["qa_lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task does not belong to your QA team")
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET status = 'qa_completed',
+            handoff_holder = 'admin',
+            qa_completed_at = COALESCE(qa_completed_at, NOW()),
+            db_is_qa_mistake = FALSE,
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (task_id,),
+    ).fetchone()
+    admin_row = conn.execute("SELECT id, name, role FROM users WHERE role = 'admin' AND is_active = TRUE ORDER BY id LIMIT 1").fetchone()
+    if admin_row:
+        _log_handoff(conn, task_id, task["city_id"], user, dict(admin_row), "QA Lead to Admin")
+    return dict(updated)
 
 
 @router.post("/{task_id}/qa-return")
@@ -997,6 +1236,72 @@ def db_return_to_qa(
     return dict(updated)
 
 
+@router.post("/{task_id}/assign-db-lead")
+def assign_db_lead(
+    task_id: int,
+    payload: AssignLeadRequest,
+    user: dict = Depends(require_roles("admin")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    lead = conn.execute(
+        "SELECT id, name, role FROM users WHERE id = %s AND is_active = TRUE",
+        (payload.lead_id,),
+    ).fetchone()
+    if not lead or lead["role"] != "db_team_lead":
+        raise HTTPException(status_code=400, detail="Invalid active Database Team Lead")
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET db_lead_id = %s,
+            handoff_holder = 'db_team_lead',
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (lead["id"], task_id),
+    ).fetchone()
+    _log_handoff(conn, task_id, task["city_id"], user, dict(lead), "Admin to Database Lead")
+    return dict(updated)
+
+
+@router.post("/{task_id}/assign-db")
+def assign_db_member(
+    task_id: int,
+    payload: AssignDBRequest,
+    user: dict = Depends(require_roles("db_team_lead")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task is not assigned to your Database Team Lead queue")
+    db_user = conn.execute(
+        "SELECT id, name, role, lead_id FROM users WHERE id = %s AND is_active = TRUE",
+        (payload.db_assignee_id,),
+    ).fetchone()
+    if not db_user or db_user["role"] != "db_team":
+        raise HTTPException(status_code=400, detail="Invalid active Database Team member")
+    if db_user["lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You can only assign tasks to Members of your own team")
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET db_assignee_id = %s,
+            handoff_holder = 'db_team',
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (db_user["id"], task_id),
+    ).fetchone()
+    _log_handoff(conn, task_id, task["city_id"], user, dict(db_user), "Database Lead to Database Member")
+    return dict(updated)
+
+
 @router.post("/{task_id}/db-confirm")
 def confirm_database_updated(
     task_id: int,
@@ -1007,6 +1312,8 @@ def confirm_database_updated(
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if user["role"] == "db_team" and task["db_assignee_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task is not assigned to you")
     if task["status"] != "qa_completed":
         raise HTTPException(status_code=400, detail="Only GREEN (QA Completed) tasks can be marked Database Updated")
 
@@ -1017,6 +1324,7 @@ def confirm_database_updated(
         SET db_updated = TRUE,
             db_updated_by = %s,
             db_updated_at = NOW(),
+            handoff_holder = 'db_team_lead',
             db_notes = COALESCE(%s, db_notes),
             db_is_qa_mistake = %s,
             updated_at = NOW()
@@ -1025,6 +1333,14 @@ def confirm_database_updated(
         """,
         (user["id"], clean_notes, payload.is_qa_mistake, task_id),
     ).fetchone()
+
+    db_lead_row = None
+    if task["db_lead_id"]:
+        db_lead_row = conn.execute("SELECT id, name, role FROM users WHERE id = %s", (task["db_lead_id"],)).fetchone()
+    if not db_lead_row:
+        db_lead_row = conn.execute("SELECT id, name, role FROM users WHERE role = 'db_team_lead' AND is_active = TRUE LIMIT 1").fetchone()
+    if db_lead_row:
+        _log_handoff(conn, task_id, task["city_id"], user, dict(db_lead_row), "Database Member to Database Lead")
 
     log_event(
         conn,
@@ -1036,6 +1352,33 @@ def confirm_database_updated(
         new_value="true",
         metadata={"notes": clean_notes, "is_qa_mistake": payload.is_qa_mistake},
     )
+    return dict(updated)
+
+
+@router.post("/{task_id}/db-lead-send-admin")
+def db_lead_send_to_admin(
+    task_id: int,
+    user: dict = Depends(require_roles("db_team_lead")),
+    conn: psycopg.Connection = Depends(get_db),
+):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_lead_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Task does not belong to your Database team")
+    updated = conn.execute(
+        """
+        UPDATE update_tasks
+        SET handoff_holder = 'admin',
+            updated_at = NOW()
+        WHERE id = %s
+        RETURNING *
+        """,
+        (task_id,),
+    ).fetchone()
+    admin_row = conn.execute("SELECT id, name, role FROM users WHERE role = 'admin' AND is_active = TRUE ORDER BY id LIMIT 1").fetchone()
+    if admin_row:
+        _log_handoff(conn, task_id, task["city_id"], user, dict(admin_row), "Database Lead to Admin")
     return dict(updated)
 
 
@@ -1058,6 +1401,15 @@ def download_task_file(
     if not file_row:
         raise HTTPException(status_code=404, detail="File record not found")
 
+    if user["role"] == "data_team_lead":
+        if file_row["stage_type"] not in ("original_shp", "data_team_submission"):
+            raise HTTPException(status_code=403, detail="Access denied: Data Team Lead can only download Original SHP or Data submissions")
+    if user["role"] == "qa_team_lead":
+        if file_row["stage_type"] not in ("data_team_submission", "qa_approved"):
+            raise HTTPException(status_code=403, detail="Access denied: QA Team Lead can only download Data submissions or QA-approved files")
+    if user["role"] == "db_team_lead":
+        if file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved":
+            raise HTTPException(status_code=403, detail="Access denied: Database Team Lead can only download QA-approved packages")
     if user["role"] == "data_team":
         if file_row["data_assignee_id"] != user["id"]:
             raise HTTPException(status_code=403, detail="Access denied: task not assigned to you")

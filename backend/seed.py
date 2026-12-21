@@ -9,6 +9,10 @@ SCHEMA_PATH = Path(__file__).resolve().parent.parent / "database" / "schema.sql"
 DEFAULT_USERS = [
     # 1 Administrator
     ("System Admin", "admin@zoning.local", "Admin@123", "admin"),
+    # 3 Team Leads
+    ("Data Team Lead", "datalead@zoning.local", "DataLead@123", "data_team_lead"),
+    ("QA Team Lead", "qalead@zoning.local", "QaLead@123", "qa_team_lead"),
+    ("Database Team Lead", "dblead@zoning.local", "DbLead@123", "db_team_lead"),
     # 5 Data Team Members
     ("Ahmed Khan", "akhan@zoning.local", "Data@123", "data_team"),
     ("Saad Ali", "sali@zoning.local", "Data@123", "data_team"),
@@ -45,6 +49,42 @@ def main() -> None:
                 """,
                 (name, email, hash_password(pwd), role),
             )
+        lead_map = {
+            "data_team": "datalead@zoning.local",
+            "team_lead_qa": "qalead@zoning.local",
+            "db_team": "dblead@zoning.local",
+        }
+        for member_role, lead_email in lead_map.items():
+            conn.execute(
+                """
+                UPDATE users
+                SET lead_id = (SELECT id FROM users WHERE LOWER(email) = LOWER(%s) LIMIT 1)
+                WHERE role = %s
+                """,
+                (lead_email, member_role),
+            )
+        conn.execute(
+            """
+            UPDATE update_tasks
+            SET data_lead_id = COALESCE(data_lead_id, (SELECT id FROM users WHERE email = 'datalead@zoning.local' LIMIT 1))
+            WHERE data_assignee_id IS NOT NULL OR status IN ('monthly_required', 'shp_received', 'assigned', 'in_process')
+            """
+        )
+        conn.execute(
+            """
+            UPDATE update_tasks
+            SET qa_lead_id = COALESCE(qa_lead_id, (SELECT id FROM users WHERE email = 'qalead@zoning.local' LIMIT 1))
+            WHERE qa_assignee_id IS NOT NULL OR status IN ('ready_for_qa', 'qa_completed')
+            """
+        )
+        conn.execute(
+            """
+            UPDATE update_tasks
+            SET db_lead_id = COALESCE(db_lead_id, (SELECT id FROM users WHERE email = 'dblead@zoning.local' LIMIT 1)),
+                db_assignee_id = COALESCE(db_assignee_id, (SELECT id FROM users WHERE email = 'dbteam@zoning.local' LIMIT 1))
+            WHERE status = 'qa_completed'
+            """
+        )
     print(f"Schema applied and {len(DEFAULT_USERS)} role accounts seeded successfully.")
 
 

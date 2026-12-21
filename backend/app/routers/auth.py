@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/login")
 def login(payload: LoginRequest, conn: psycopg.Connection = Depends(get_db)):
     user = conn.execute(
-        "SELECT id, name, email, password_hash, role, is_active FROM users WHERE LOWER(email) = LOWER(%s)",
+        "SELECT id, name, email, password_hash, role, lead_id, is_active FROM users WHERE LOWER(email) = LOWER(%s)",
         (payload.email,),
     ).fetchone()
     if not user or not verify_password(payload.password, user["password_hash"]):
@@ -35,6 +35,7 @@ def login(payload: LoginRequest, conn: psycopg.Connection = Depends(get_db)):
             "name": user["name"],
             "email": user["email"],
             "role": user["role"],
+            "lead_id": user["lead_id"],
         },
     }
 
@@ -52,12 +53,12 @@ def list_users(
 ):
     if role:
         rows = conn.execute(
-            "SELECT id, name, email, role, is_active, created_at FROM users WHERE role = %s ORDER BY name",
+            "SELECT id, name, email, role, lead_id, is_active, created_at FROM users WHERE role = %s ORDER BY name",
             (role,),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT id, name, email, role, is_active, created_at FROM users ORDER BY role, name"
+            "SELECT id, name, email, role, lead_id, is_active, created_at FROM users ORDER BY role, name"
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -74,11 +75,11 @@ def create_user(
 
     row = conn.execute(
         """
-        INSERT INTO users (name, email, password_hash, role)
-        VALUES (%s, %s, %s, %s)
-        RETURNING id, name, email, role, is_active, created_at
+        INSERT INTO users (name, email, password_hash, role, lead_id)
+        VALUES (%s, %s, %s, %s, %s)
+        RETURNING id, name, email, role, lead_id, is_active, created_at
         """,
-        (payload.name.strip(), payload.email.lower(), hash_password(payload.password), payload.role),
+        (payload.name.strip(), payload.email.lower(), hash_password(payload.password), payload.role, payload.lead_id),
     ).fetchone()
     return dict(row)
 
@@ -98,16 +99,22 @@ def update_user(
     if payload.role is not None:
         fields.append("role = %s")
         values.append(payload.role)
+    if "lead_id" in payload.model_fields_set:
+        fields.append("lead_id = %s")
+        values.append(payload.lead_id)
     if payload.is_active is not None:
         fields.append("is_active = %s")
         values.append(payload.is_active)
+    if payload.password:
+        fields.append("password_hash = %s")
+        values.append(hash_password(payload.password))
 
     if not fields:
         raise HTTPException(status_code=400, detail="No fields to update")
 
     values.append(user_id)
     row = conn.execute(
-        f"UPDATE users SET {', '.join(fields)} WHERE id = %s RETURNING id, name, email, role, is_active",
+        f"UPDATE users SET {', '.join(fields)} WHERE id = %s RETURNING id, name, email, role, lead_id, is_active",
         values,
     ).fetchone()
     if not row:

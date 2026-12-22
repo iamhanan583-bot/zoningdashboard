@@ -171,8 +171,8 @@
       const subFile = tFiles.find((x) => x.stage_type === "data_team_submission" && x.is_latest);
       const qaFile = tFiles.find((x) => x.stage_type === "qa_approved" && x.is_latest);
       const hasOrig = Boolean(origFile || t.shp_received_at || !["monthly_required"].includes(t.status));
-      const hasSub = Boolean(subFile || ["ready_for_qa", "qa_completed"].includes(t.status));
-      const hasQa = Boolean(qaFile || t.status === "qa_completed");
+      const hasSub = Boolean(subFile || ["ready_for_qa", "qa_completed"].includes(t.status) || t.submitted_for_qa_at);
+      const hasQa = Boolean(qaFile || t.status === "qa_completed" || t.qa_completed_at);
 
       const latestRev = reviews.find((r) => r.task_id === t.id) || null;
       const tErrs = errors.filter((e) => e.task_id === t.id);
@@ -645,9 +645,11 @@
         const t = rows[0];
         await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "returned_for_correction", city_zones: t.city_zones, applied_zones: t.applied_zones, zones_covered: t.zones_covered, comments: body.comments }) });
         await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "data_team", comment: body.comments }) });
-        const patch = { status: "in_process", qa_mistakes_notes: body.comments };
+        const patch = { status: "in_process", handoff_holder: "data_team", qa_mistakes_notes: body.comments };
         if (body.data_accuracy_pct !== undefined && body.data_accuracy_pct !== null) patch.data_accuracy_pct = body.data_accuracy_pct;
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        const dMem = t.data_assignee_id ? (await sb(`users?id=eq.${t.data_assignee_id}`))[0] : null;
+        if (dMem) await logHandoff(tid, t.city_id, user, dMem, "QA Member Returned to Data Member");
         return jsonRes(res[0]);
       }
 
@@ -680,7 +682,9 @@
         const rows = await sb(`update_tasks?id=eq.${tid}`);
         const t = rows[0];
         await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "team_lead_qa", comment: body.comments }) });
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", db_notes: body.comments, db_is_qa_mistake: true, qa_accuracy_pct: body.qa_accuracy_pct }) });
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: "qa_team_lead", db_notes: body.comments, db_is_qa_mistake: true, qa_accuracy_pct: body.qa_accuracy_pct }) });
+        const qLead = t.qa_lead_id ? (await sb(`users?id=eq.${t.qa_lead_id}`))[0] : (await sb("users?role=eq.qa_team_lead&is_active=eq.true&limit=1"))[0];
+        if (qLead) await logHandoff(tid, t.city_id, user, qLead, "Database Member Returned to QA Lead");
         return jsonRes(res[0]);
       }
 

@@ -700,7 +700,7 @@ function buildTaskActions(t) {
   if (role === "data_team_lead" && ["monthly_required", "shp_received", "assigned", "in_process"].includes(t.status)) {
     const opts = (ASSIGNEES.data_team || []).map((u) => `<option value="${u.id}" ${t.data_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
     btns.push(`<select onchange="assignData(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Member...</option>${opts}</select>`);
-    if (t.handoff_holder === "data_team_lead" && t.submission_file_id) {
+    if (t.handoff_holder === "data_team_lead" && (t.submission_file_id || t.submitted_for_qa_at)) {
       btns.push(`<button onclick="dataLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
     }
   }
@@ -736,7 +736,7 @@ function buildTaskActions(t) {
   if (role === "qa_team_lead" && t.status === "ready_for_qa") {
     const qopts = (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${u.id}" ${t.qa_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
     btns.push(`<select onchange="assignQA(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Member...</option>${qopts}</select>`);
-    if (t.handoff_holder === "qa_team_lead" && t.qa_file_id) {
+    if (t.handoff_holder === "qa_team_lead" && (t.qa_file_id || t.qa_completed_at)) {
       btns.push(`<button onclick="qaLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
     }
   }

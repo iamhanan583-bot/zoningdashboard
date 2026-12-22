@@ -1017,6 +1017,7 @@ def qa_return_for_correction(
         """
         UPDATE update_tasks
         SET status = 'in_process',
+            handoff_holder = 'data_team',
             city_zones = %s,
             applied_zones = %s,
             zones_covered = %s,
@@ -1205,6 +1206,7 @@ def db_return_to_qa(
         """
         UPDATE update_tasks
         SET status = 'ready_for_qa',
+            handoff_holder = 'qa_team_lead',
             db_notes = %s,
             db_is_qa_mistake = TRUE,
             qa_accuracy_pct = %s,

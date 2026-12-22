@@ -66,22 +66,39 @@ def main() -> None:
         conn.execute(
             """
             UPDATE update_tasks
-            SET data_lead_id = COALESCE(data_lead_id, (SELECT id FROM users WHERE email = 'datalead@zoning.local' LIMIT 1))
-            WHERE data_assignee_id IS NOT NULL OR status IN ('monthly_required', 'shp_received', 'assigned', 'in_process')
+            SET data_lead_id = NULL,
+                qa_lead_id = NULL,
+                db_lead_id = NULL,
+                db_assignee_id = NULL,
+                handoff_holder = 'admin'
+            WHERE status IN ('monthly_required', 'shp_received') AND data_assignee_id IS NULL
             """
         )
         conn.execute(
             """
             UPDATE update_tasks
-            SET qa_lead_id = COALESCE(qa_lead_id, (SELECT id FROM users WHERE email = 'qalead@zoning.local' LIMIT 1))
-            WHERE qa_assignee_id IS NOT NULL OR status IN ('ready_for_qa', 'qa_completed')
+            SET data_lead_id = COALESCE(data_lead_id, (SELECT id FROM users WHERE email = 'datalead@zoning.local' LIMIT 1)),
+                handoff_holder = CASE WHEN data_assignee_id IS NOT NULL THEN 'data_team' ELSE 'data_team_lead' END
+            WHERE status IN ('assigned', 'in_process') OR (status IN ('monthly_required', 'shp_received') AND data_assignee_id IS NOT NULL)
             """
         )
         conn.execute(
             """
             UPDATE update_tasks
-            SET db_lead_id = COALESCE(db_lead_id, (SELECT id FROM users WHERE email = 'dblead@zoning.local' LIMIT 1)),
-                db_assignee_id = COALESCE(db_assignee_id, (SELECT id FROM users WHERE email = 'dbteam@zoning.local' LIMIT 1))
+            SET data_lead_id = COALESCE(data_lead_id, (SELECT id FROM users WHERE email = 'datalead@zoning.local' LIMIT 1)),
+                qa_lead_id = COALESCE(qa_lead_id, (SELECT id FROM users WHERE email = 'qalead@zoning.local' LIMIT 1)),
+                handoff_holder = CASE WHEN qa_assignee_id IS NOT NULL THEN 'team_lead_qa' ELSE 'qa_team_lead' END
+            WHERE status = 'ready_for_qa'
+            """
+        )
+        conn.execute(
+            """
+            UPDATE update_tasks
+            SET data_lead_id = COALESCE(data_lead_id, (SELECT id FROM users WHERE email = 'datalead@zoning.local' LIMIT 1)),
+                qa_lead_id = COALESCE(qa_lead_id, (SELECT id FROM users WHERE email = 'qalead@zoning.local' LIMIT 1)),
+                db_lead_id = COALESCE(db_lead_id, (SELECT id FROM users WHERE email = 'dblead@zoning.local' LIMIT 1)),
+                db_assignee_id = COALESCE(db_assignee_id, (SELECT id FROM users WHERE email = 'dbteam@zoning.local' LIMIT 1)),
+                handoff_holder = CASE WHEN db_updated = TRUE THEN 'admin' WHEN db_assignee_id IS NOT NULL THEN 'db_team' ELSE 'db_team_lead' END
             WHERE status = 'qa_completed'
             """
         )

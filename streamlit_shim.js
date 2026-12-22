@@ -661,9 +661,12 @@
         const t = rows[0];
         const acc = fd.get("data_accuracy_pct");
         const notes = fd.get("mistakes_notes") || "";
+        const cz = fd.get("city_zones") !== null ? Math.max(0, Number(fd.get("city_zones"))) : t.city_zones;
+        const az = fd.get("applied_zones") !== null ? Math.max(0, Number(fd.get("applied_zones"))) : t.applied_zones;
+        const zc = fd.get("zones_covered") !== null ? Math.max(0, Number(fd.get("zones_covered"))) : (cz + az);
         await sb(`task_errors?task_id=eq.${tid}&is_resolved=eq.false`, { method: "PATCH", body: JSON.stringify({ is_resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) });
-        await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "approved", city_zones: t.city_zones, applied_zones: t.applied_zones, zones_covered: t.zones_covered, comments: notes || "QA approved" }) });
-        const patch = { handoff_holder: "qa_team_lead", qa_assignee_id: t.qa_assignee_id || user.id, qa_completed_at: new Date().toISOString(), db_is_qa_mistake: false };
+        await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "approved", city_zones: cz, applied_zones: az, zones_covered: zc, comments: notes || "QA approved" }) });
+        const patch = { handoff_holder: "qa_team_lead", qa_assignee_id: t.qa_assignee_id || user.id, qa_completed_at: new Date().toISOString(), city_zones: cz, applied_zones: az, zones_covered: zc, db_is_qa_mistake: false };
         if (acc !== null && acc !== "") patch.data_accuracy_pct = Number(acc);
         if (notes.trim()) patch.qa_mistakes_notes = notes.trim();
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });

@@ -360,10 +360,11 @@ async function loadStats() {
         { label: "QA Completed", val: myTasks.filter((t) => t.status === "qa_completed").length, sub: "Approved", filter: "qa_completed" },
       ];
     } else if (role === "team_lead_qa" || role === "qa_team_lead") {
+      const qaDone = (t) => t.status === "qa_completed" || (t.status === "ready_for_qa" && t.handoff_holder === "qa_team_lead");
       cards = [
         { label: role === "qa_team_lead" ? "QA Team Tasks" : "My QA Tasks", val: myTasks.length, sub: "Total assigned", filter: "" },
-        { label: "Pending QA Review", val: myTasks.filter((t) => t.status === "ready_for_qa").length, sub: "Ready for QA", filter: "ready_for_qa" },
-        { label: "QA Completed", val: myTasks.filter((t) => t.status === "qa_completed").length, sub: "Approved", filter: "qa_completed" },
+        { label: "Pending QA Review", val: myTasks.filter((t) => t.status === "ready_for_qa" && !qaDone(t)).length, sub: "Ready for QA", filter: "ready_for_qa" },
+        { label: "Review Completed", val: myTasks.filter(qaDone).length, sub: role === "qa_team_lead" ? "Ready for Admin" : "Sent to QA Lead", filter: "qa_completed" },
       ];
     } else if (role === "db_team" || role === "db_team_lead") {
       cards = [
@@ -742,7 +743,11 @@ function buildTaskActions(t) {
   }
 
   if (role === "team_lead_qa" && t.status === "ready_for_qa") {
-    btns.push(`<button onclick="openQAReviewModal(${t.id})" class="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded">QA Review</button>`);
+    if (t.handoff_holder === "qa_team_lead" && t.qa_completed_at) {
+      btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">Review Complete → Sent to QA Lead</span>`);
+    } else {
+      btns.push(`<button onclick="openQAReviewModal(${t.id})" class="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded">QA Review</button>`);
+    }
   }
 
   if (role === "admin" && t.status === "qa_completed" && !t.db_updated) {

@@ -38,7 +38,7 @@ async function apiFetch(path, options = {}) {
   const headers = options.headers || {};
   if (TOKEN) headers["Authorization"] = `Bearer ${TOKEN}`;
   const res = await fetch(`${API}${path}`, { ...options, headers });
-  if (res.status === 401) {
+  if (res.status === 401 && path !== "/api/auth/login") {
     logout();
     throw new Error("Session expired");
   }

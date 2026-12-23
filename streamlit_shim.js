@@ -418,6 +418,17 @@
         return jsonRes(res[0]);
       }
 
+      const encodeFileToDataUrl = async (fileBlob, fallbackPath) => {
+        if (!fileBlob || typeof fileBlob.arrayBuffer !== "function") return fallbackPath;
+        if (fileBlob.size > 5 * 1024 * 1024) return fallbackPath;
+        const bytes = new Uint8Array(await fileBlob.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return `data:application/zip;base64,${btoa(bin)}`;
+      };
+
       const logHandoff = async (tid, cid, fromU, toU, label) => {
         await sb("task_events", {
           method: "POST",
@@ -622,7 +633,8 @@
         if (leadRow && res[0]) await logHandoff(tid, res[0].city_id, user, leadRow, "Data Member to Data Lead");
         await sb(`task_files?task_id=eq.${tid}&stage_type=eq.data_team_submission`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
         const upFile = fd.get("file");
-        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "data_team_submission", version_no: 1, original_folder_name: upFile?.name || `task_${tid}_submission.zip`, storage_path: `supabase/task_${tid}/submission`, file_size_bytes: upFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
+        const upData = await encodeFileToDataUrl(upFile, `supabase/task_${tid}/submission`);
+        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "data_team_submission", version_no: 1, original_folder_name: upFile?.name || `task_${tid}_submission.zip`, storage_path: upData, file_size_bytes: upFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
         return jsonRes({ task: res[0], file: { id: tid } });
       }
 
@@ -674,7 +686,8 @@
         if (qLeadRow && res[0]) await logHandoff(tid, res[0].city_id, user, qLeadRow, "QA Member to QA Lead");
         await sb(`task_files?task_id=eq.${tid}&stage_type=eq.qa_approved`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
         const qaFile = fd.get("file");
-        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "qa_approved", version_no: 1, original_folder_name: qaFile?.name || `task_${tid}_qa_approved.zip`, storage_path: `supabase/task_${tid}/qa_approved`, file_size_bytes: qaFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
+        const qaData = await encodeFileToDataUrl(qaFile, `supabase/task_${tid}/qa_approved`);
+        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "qa_approved", version_no: 1, original_folder_name: qaFile?.name || `task_${tid}_qa_approved.zip`, storage_path: qaData, file_size_bytes: qaFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
         return jsonRes({ task: res[0], file: { id: tid } });
       }
 
@@ -736,6 +749,20 @@
       m = path.match(/^\/api\/tasks\/(\d+)\/files\/(\d+)\/download$/);
       if (m && method === "GET") {
         const tid = Number(m[1]);
+        const fid = Number(m[2]);
+        const fRows = await sb(`task_files?id=eq.${fid}&select=original_folder_name,storage_path`).catch(() => []);
+        const rec = fRows && fRows[0];
+        if (rec && typeof rec.storage_path === "string" && rec.storage_path.startsWith("data:")) {
+          const b64 = rec.storage_path.split(",")[1] || "";
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const fname = rec.original_folder_name || `task_${tid}_package.zip`;
+          return new Response(bytes, {
+            status: 200,
+            headers: { "Content-Disposition": `attachment; filename="${fname.endsWith(".zip") ? fname : fname + ".zip"}"`, "Content-Type": "application/zip" },
+          });
+        }
         const zip = new window.JSZip();
         zip.file(`Task_${tid}_README.txt`, `Task #${tid} package export`);
         const blob = await zip.generateAsync({ type: "blob" });

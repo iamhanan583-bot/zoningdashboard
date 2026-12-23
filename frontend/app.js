@@ -360,7 +360,10 @@ async function loadStats() {
         { label: "QA Completed", val: myTasks.filter((t) => t.status === "qa_completed").length, sub: "Approved", filter: "qa_completed" },
       ];
     } else if (role === "team_lead_qa" || role === "qa_team_lead") {
-      const qaDone = (t) => t.status === "qa_completed" || (t.status === "ready_for_qa" && t.handoff_holder === "qa_team_lead");
+      const qaDone = (t) =>
+        !t.db_is_qa_mistake &&
+        (t.status === "qa_completed" ||
+          (t.status === "ready_for_qa" && t.handoff_holder === "qa_team_lead" && Boolean(t.qa_completed_at)));
       cards = [
         { label: role === "qa_team_lead" ? "QA Team Tasks" : "My QA Tasks", val: myTasks.length, sub: "Total assigned", filter: "" },
         { label: "Pending QA Review", val: myTasks.filter((t) => t.status === "ready_for_qa" && !qaDone(t)).length, sub: "Ready for QA", filter: "ready_for_qa" },
@@ -724,7 +727,11 @@ function buildTaskActions(t) {
         btns.push(`<button onclick="workStatus(${t.id}, 'resume')" class="px-2 py-1 text-xs bg-sky-600 text-white rounded">Resume</button>`);
       }
       if (role === "data_team") {
-        btns.push(`<button onclick="openTaskUploadModal(${t.id}, 'submit-updated', '${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}')" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit to Lead</button>`);
+        if (t.handoff_holder === "data_team_lead" && t.submitted_for_qa_at && t.latest_qa_decision !== "returned_for_correction") {
+          btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">Submitted → Sent to Data Lead</span>`);
+        } else {
+          btns.push(`<button onclick="openTaskUploadModal(${t.id}, 'submit-updated', '${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}')" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit to Lead</button>`);
+        }
       }
     }
   }
@@ -737,13 +744,13 @@ function buildTaskActions(t) {
   if (role === "qa_team_lead" && t.status === "ready_for_qa") {
     const qopts = (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${u.id}" ${t.qa_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
     btns.push(`<select onchange="assignQA(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Member...</option>${qopts}</select>`);
-    if (t.handoff_holder === "qa_team_lead" && (t.qa_file_id || t.qa_completed_at)) {
+    if (!t.db_is_qa_mistake && t.handoff_holder === "qa_team_lead" && (t.qa_file_id || t.qa_completed_at)) {
       btns.push(`<button onclick="qaLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
     }
   }
 
   if (role === "team_lead_qa" && t.status === "ready_for_qa") {
-    if (t.handoff_holder === "qa_team_lead" && t.qa_completed_at) {
+    if (!t.db_is_qa_mistake && t.handoff_holder === "qa_team_lead" && t.qa_completed_at) {
       btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">Review Complete → Sent to QA Lead</span>`);
     } else {
       btns.push(`<button onclick="openQAReviewModal(${t.id})" class="px-2.5 py-1 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 rounded">QA Review</button>`);
@@ -764,9 +771,13 @@ function buildTaskActions(t) {
     }
   }
 
-  if (role === "db_team" && t.status === "qa_completed" && !t.db_updated) {
-    btns.push(`<button onclick="openDBCommentModal(${t.id}, 'return')" class="px-2 py-1 text-xs bg-red-600 hover:bg-red-700 text-white rounded">Return to QA</button>`);
-    btns.push(`<button onclick="openDBCommentModal(${t.id}, 'confirm')" class="px-2 py-1 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded">Confirm DB</button>`);
+  if (role === "db_team" && t.status === "qa_completed") {
+    if (!t.db_updated) {
+      btns.push(`<button onclick="openDBCommentModal(${t.id}, 'return')" class="px-2 py-1 text-xs bg-red-600 hover:bg-red-700 text-white rounded">Return to QA</button>`);
+      btns.push(`<button onclick="openDBCommentModal(${t.id}, 'confirm')" class="px-2 py-1 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded">Confirm DB</button>`);
+    } else if (t.handoff_holder === "db_team_lead") {
+      btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">DB Confirmed → Sent to DB Lead</span>`);
+    }
   }
 
   const canDismiss =

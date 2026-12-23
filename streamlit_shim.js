@@ -393,18 +393,6 @@
         });
       }
 
-      if (path === "/api/tasks/detect-by-folder" && method === "GET") {
-        const fn = (u.searchParams.get("folder_name") || "").trim();
-        const parts = fn.split("_");
-        const st = (parts[0] || "").toUpperCase();
-        const cname = parts.slice(1).join(" ").toLowerCase();
-        const [cities, tasks] = await Promise.all([sb("cities?select=*"), sb("update_tasks?select=*&order=id.desc")]);
-        const city = cities.find((c) => String(c.state).toUpperCase() === st && String(c.city_name).toLowerCase() === cname);
-        if (!city) return errRes(`No city matched for folder ${fn}`, 404);
-        const openTasks = tasks.filter((t) => t.city_id === city.city_id && !t.db_updated);
-        return jsonRes({ city, open_tasks: openTasks });
-      }
-
       if (path === "/api/tasks" && method === "GET") {
         return jsonRes(await loadEnrichedTasks(user, u.searchParams));
       }

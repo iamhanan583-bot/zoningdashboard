@@ -109,7 +109,6 @@ function configureRolePortal() {
   document.getElementById("tab-progress-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("tab-admin-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("btn-sync-sheets").classList.toggle("hidden", !isAdmin);
-  document.getElementById("btn-smart-upload").classList.toggle("hidden", !(isData || isDataLead || isAdmin));
 
   // Filter visibility per role
   document.getElementById("filter-data-assignee").classList.toggle("hidden", !(isAdmin || isDataLead));
@@ -1469,7 +1468,6 @@ async function detectFolderTasksForSmartUpload() {
 
 document.getElementById("modal-upload-dir").addEventListener("change", detectFolderTasksForSmartUpload);
 document.getElementById("modal-upload-zip").addEventListener("change", detectFolderTasksForSmartUpload);
-document.getElementById("btn-smart-upload").onclick = () => openTaskUploadModal(null, "submit-updated");
 
 document.getElementById("btn-confirm-upload").onclick = async () => {
   const errEl = document.getElementById("modal-upload-error");

@@ -240,50 +240,6 @@ def list_tasks(
     return [dict(r) for r in rows]
 
 
-@router.get("/detect-by-folder")
-def detect_open_tasks_for_folder(
-    folder_name: str,
-    user: dict = Depends(require_roles("admin", "data_team")),
-    conn: psycopg.Connection = Depends(get_db),
-):
-    """Identify matching city and open tasks for a STATE_CITY folder before upload."""
-    parsed = parse_state_city(folder_name)
-    if not parsed:
-        raise HTTPException(status_code=400, detail="Folder name must follow STATE_CITY format (e.g., tx_dallas)")
-    state, city_name = parsed
-    matches, err = match_city_from_state_city(conn, state, city_name)
-    if err:
-        raise HTTPException(status_code=404, detail=f"Could not uniquely match folder '{folder_name}': {err}")
-
-    city = matches[0]
-    where = ["t.city_id = %s", "t.status IN ('assigned', 'in_process')"]
-    params: list = [city["city_id"]]
-    if user["role"] == "data_team_lead":
-        if file_row["stage_type"] not in ("original_shp", "data_team_submission"):
-            raise HTTPException(status_code=403, detail="Access denied: Data Team Lead can only download Original SHP or Data submissions")
-    if user["role"] == "qa_team_lead":
-        if file_row["stage_type"] not in ("data_team_submission", "qa_approved"):
-            raise HTTPException(status_code=403, detail="Access denied: QA Team Lead can only download Data submissions or QA-approved files")
-    if user["role"] == "db_team_lead":
-        if file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved":
-            raise HTTPException(status_code=403, detail="Access denied: Database Team Lead can only download QA-approved packages")
-    if user["role"] == "data_team":
-        where.append("t.data_assignee_id = %s")
-        params.append(user["id"])
-
-    tasks = conn.execute(
-        f"""
-        SELECT t.id, t.reporting_month, t.status, t.is_on_hold, t.created_at
-        FROM update_tasks t
-        WHERE {' AND '.join(where)}
-        ORDER BY t.created_at ASC
-        """,
-        params,
-    ).fetchall()
-
-    return {"city": city, "open_tasks": [dict(t) for t in tasks]}
-
-
 @router.get("/{task_id}/history")
 def get_task_history(
     task_id: int,

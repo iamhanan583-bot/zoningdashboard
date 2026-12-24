@@ -1,7 +1,11 @@
+﻿import os
+import pytest
 """Section 13 (Strict RBAC) and Section 18 (Acceptance Checklist) verification tests."""
 
 from fastapi.testclient import TestClient
 from app.main import app
+
+pytestmark = pytest.mark.skipif(os.getenv('RUN_LIVE_DB_TESTS') != '1', reason='Live DB tests require RUN_LIVE_DB_TESTS=1 and TEST_*_PASSWORD env vars')
 
 
 def _login(client: TestClient, email: str, password: str) -> dict[str, str]:
@@ -12,12 +16,12 @@ def _login(client: TestClient, email: str, password: str) -> dict[str, str]:
 
 def test_section_13_strict_role_permissions():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_data1 = _login(client, "akhan@zoning.local", "Data@123")
-    h_data2 = _login(client, "sali@zoning.local", "Data@123")
-    h_qa1 = _login(client, "tahmed@zoning.local", "Qa@12345")
-    h_qa2 = _login(client, "qa2@zoning.local", "Qa2@12345")
-    h_db = _login(client, "dbteam@zoning.local", "Db@12345")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_data1 = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
+    h_data2 = _login(client, "sali@zoning.local", os.environ["TEST_DATA_PASSWORD"])
+    h_qa1 = _login(client, "tahmed@zoning.local", os.environ["TEST_QA_PASSWORD"])
+    h_qa2 = _login(client, "qa2@zoning.local", os.environ["TEST_QA_PASSWORD"])
+    h_db = _login(client, "dbteam@zoning.local", os.environ["TEST_DB_PASSWORD"])
 
     # Non-admin roles MUST NOT access Admin-only endpoints
     admin_only_gets = [
@@ -72,7 +76,7 @@ def test_section_13_strict_role_permissions():
 
 def test_section_18_acceptance_features():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
 
     # 1. Search by City ID and City Name
     by_id = client.get("/api/cities?search=101", headers=h_admin).json()
@@ -99,8 +103,8 @@ def test_section_18_acceptance_features():
 
 def test_dismiss_preserves_history_and_enforces_role_rules():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_data = _login(client, "akhan@zoning.local", "Data@123")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_data = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
 
     admin_tasks = client.get("/api/tasks", headers=h_admin).json()
     incomplete = next(t for t in admin_tasks if not t["db_updated"])
@@ -134,10 +138,10 @@ def test_dismiss_preserves_history_and_enforces_role_rules():
 
 def test_admin_pie_stats_and_monthly_progress_download():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_data = _login(client, "akhan@zoning.local", "Data@123")
-    h_qa = _login(client, "tahmed@zoning.local", "Qa@12345")
-    h_db = _login(client, "dbteam@zoning.local", "Db@12345")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_data = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
+    h_qa = _login(client, "tahmed@zoning.local", os.environ["TEST_QA_PASSWORD"])
+    h_db = _login(client, "dbteam@zoning.local", os.environ["TEST_DB_PASSWORD"])
 
     stats = client.get("/api/dashboard/stats?period=all_time", headers=h_admin).json()["kpis"]
     for key in (
@@ -163,8 +167,8 @@ def test_admin_pie_stats_and_monthly_progress_download():
 
 def test_city_overlay_update_and_filter():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_data = _login(client, "akhan@zoning.local", "Data@123")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_data = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
 
     # Non-admin cannot update overlay
     assert client.patch("/api/cities/101/overlay", json={"overlay_status": "Yes/Pending"}, headers=h_data).status_code == 403
@@ -195,9 +199,9 @@ def test_city_overlay_update_and_filter():
 
 def test_qa_zones_and_monthly_progress_sums():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_qa = _login(client, "tahmed@zoning.local", "Qa@12345")
-    h_data = _login(client, "akhan@zoning.local", "Data@123")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_qa = _login(client, "tahmed@zoning.local", os.environ["TEST_QA_PASSWORD"])
+    h_data = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
 
     data_tasks = client.get("/api/tasks", headers=h_data).json()
     target = next(t for t in data_tasks if t["status"] in ("in_process", "assigned", "at_hold"))
@@ -264,7 +268,7 @@ def test_qa_zones_and_monthly_progress_sums():
         headers=h_admin,
     ).status_code == 403
 
-    h_data_lead = _login(client, "datalead@zoning.local", "DataLead@123")
+    h_data_lead = _login(client, "datalead@zoning.local", os.environ["TEST_DATA_LEAD_PASSWORD"])
     dlead_id = client.get("/api/auth/me", headers=h_data_lead).json()["id"]
     assert client.post(
         f"/api/tasks/{other_task['id']}/assign-data-lead",
@@ -306,10 +310,10 @@ def test_qa_zones_and_monthly_progress_sums():
 
 def test_db_qa_mistake_flag_and_workload_metrics():
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_db = _login(client, "dbteam@zoning.local", "Db@12345")
-    h_data = _login(client, "akhan@zoning.local", "Data@123")
-    h_qa = _login(client, "tahmed@zoning.local", "Qa@12345")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_db = _login(client, "dbteam@zoning.local", os.environ["TEST_DB_PASSWORD"])
+    h_data = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
+    h_qa = _login(client, "tahmed@zoning.local", os.environ["TEST_QA_PASSWORD"])
 
     db_tasks = client.get("/api/tasks", headers=h_db).json()
     pending_db = next(t for t in db_tasks if not t["db_updated"])
@@ -376,8 +380,8 @@ def test_change_type_and_nested_geom_zones_shp_import():
     from app.db import get_conn
 
     client = TestClient(app)
-    h_admin = _login(client, "admin@zoning.local", "Admin@123")
-    h_data = _login(client, "akhan@zoning.local", "Data@123")
+    h_admin = _login(client, "admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"])
+    h_data = _login(client, "akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"])
 
     with get_conn() as conn:
         t_geom = conn.execute(

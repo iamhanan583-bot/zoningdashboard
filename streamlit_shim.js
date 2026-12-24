@@ -1,53 +1,68 @@
 (function () {
   const CFG = window.__SB_CFG__ || {};
   const SB_URL = (CFG.url || "").replace(/\/+$/, "");
-  const SB_KEY = CFG.key || "";
+  const SB_ANON_KEY = CFG.anonKey || CFG.key || "";
+  const SB_BUCKET = CFG.bucket || "zoning-task-files";
+  const MAX_UPLOAD_MB = Math.max(1, Number(CFG.maxUploadMb || 50));
+  const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
+  const ZIP_MAX_ENTRIES = 5000;
+  const ZIP_MAX_SINGLE_BYTES = 200 * 1024 * 1024;
+  const ZIP_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+  const ZIP_MAX_RATIO = 100;
   const origFetch = window.fetch.bind(window);
 
-  const DEMO_PASSWORDS = {
-    "admin@zoning.local": "Admin@123",
-    "datalead@zoning.local": "DataLead@123",
-    "qalead@zoning.local": "QaLead@123",
-    "dblead@zoning.local": "DbLead@123",
-    "akhan@zoning.local": "Data@123",
-    "sali@zoning.local": "Data@123",
-    "hraza@zoning.local": "Data@123",
-    "mbilal@zoning.local": "Data@123",
-    "ztariq@zoning.local": "Data@123",
-    "data3@zoning.local": "Data3@123",
-    "data4@zoning.local": "Data4@123",
-    "data5@zoning.local": "Data5@123",
-    "tahmed@zoning.local": "Qa@12345",
-    "qa2@zoning.local": "Qa2@12345",
-    "qa3@zoning.local": "Qa3@12345",
-    "qa4@zoning.local": "Qa4@12345",
-    "qa5@zoning.local": "Qa5@12345",
-    "fiqbal@zoning.local": "Qa@12345",
-    "kmahmood@zoning.local": "Qa@12345",
-    "nmalik@zoning.local": "Qa@12345",
-    "ufarooq@zoning.local": "Qa@12345",
-    "dbteam@zoning.local": "Db@12345",
-    "db2@zoning.local": "Db2@12345",
-    "db3@zoning.local": "Db3@12345",
-    "rsiddiqui@zoning.local": "Db@12345",
-    "wsheikh@zoning.local": "Db@12345",
+  const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+  const STATE_ABBR = {
+    ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA",
+    COLORADO: "CO", CONNECTICUT: "CT", DELAWARE: "DE", "DISTRICT OF COLUMBIA": "DC",
+    FLORIDA: "FL", GEORGIA: "GA", HAWAII: "HI", IDAHO: "ID", ILLINOIS: "IL",
+    INDIANA: "IN", IOWA: "IA", KANSAS: "KS", KENTUCKY: "KY", LOUISIANA: "LA",
+    MAINE: "ME", MARYLAND: "MD", MASSACHUSETTS: "MA", MICHIGAN: "MI", MINNESOTA: "MN",
+    MISSISSIPPI: "MS", MISSOURI: "MO", MONTANA: "MT", NEBRASKA: "NE", NEVADA: "NV",
+    "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY",
+    "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", OHIO: "OH", OKLAHOMA: "OK", OREGON: "OR",
+    PENNSYLVANIA: "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD",
+    TENNESSEE: "TN", TEXAS: "TX", UTAH: "UT", VERMONT: "VT", VIRGINIA: "VA",
+    WASHINGTON: "WA", "WEST VIRGINIA": "WV", WISCONSIN: "WI", WYOMING: "WY",
+  };
+  const toStateCode = (val) => {
+    const s = String(val || "").trim().toUpperCase();
+    return STATE_ABBR[s] || s.slice(0, 10);
+  };
+  const normName = (v) => String(v || "").toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  const sanitizeFilename = (name, fallback = "package.zip") => {
+    const cleaned = String(name || "").trim().replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^\.+/, "");
+    return (cleaned || fallback).slice(0, 120);
+  };
+  const csvSafe = (v) => {
+    const s = String(v ?? "");
+    return s && ["=", "+", "-", "@", "\t", "\r"].includes(s[0]) ? "'" + s : s;
+  };
+  const makeNonce = () => {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID().slice(0, 8);
+    return Math.random().toString(16).slice(2, 10);
   };
 
   function jsonRes(data, status = 200) {
-    return new Response(JSON.stringify(data), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    });
+    return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   }
-
   function errRes(detail, status = 400) {
     return jsonRes({ detail }, status);
   }
 
-  async function sb(path, opts = {}) {
+  function extractBearer(init) {
+    const h = init?.headers || {};
+    const auth = h.Authorization || h.authorization || sessionStorage.getItem("zoning_token") || "";
+    const tok = String(auth).replace(/^Bearer\s+/i, "").trim();
+    // Explicitly reject legacy forged tokens
+    if (!tok || tok.startsWith("sb_user_")) return "";
+    return tok;
+  }
+
+  async function sb(path, opts = {}, accessToken = "") {
     const headers = {
-      apikey: SB_KEY,
-      Authorization: `Bearer ${SB_KEY}`,
+      apikey: SB_ANON_KEY,
+      Authorization: `Bearer ${accessToken || SB_ANON_KEY}`,
       "Content-Type": "application/json",
       ...(opts.headers || {}),
     };
@@ -60,47 +75,230 @@
       parsed = txt;
     }
     if (!r.ok) {
-      throw new Error((parsed && (parsed.message || parsed.hint || parsed.details)) || `Supabase error ${r.status}`);
+      const msg = (parsed && (parsed.message || parsed.hint || parsed.details || parsed.error_description)) || `Supabase error ${r.status}`;
+      const e = new Error(msg);
+      e.status = r.status;
+      throw e;
     }
     return parsed;
   }
 
-  function getAuthUserId(init) {
-    const h = init?.headers || {};
-    const auth = h.Authorization || h.authorization || sessionStorage.getItem("zoning_token") || "";
-    const tok = String(auth).replace(/^Bearer\s+/i, "").trim();
-    if (tok.startsWith("sb_user_")) return Number(tok.slice(8));
-    return null;
+  async function getAuthProfile(accessToken) {
+    if (!accessToken) return null;
+    const ar = await origFetch(`${SB_URL}/auth/v1/user`, {
+      method: "GET",
+      headers: { apikey: SB_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+    });
+    if (!ar.ok) return null;
+    const authUser = await ar.json();
+    if (!authUser || !authUser.id) return null;
+    const rows = await sb(
+      `users?auth_user_id=eq.${encodeURIComponent(authUser.id)}&select=id,name,email,role,lead_id,is_active,auth_user_id`,
+      {},
+      accessToken
+    );
+    const usr = rows && rows[0];
+    if (!usr || !usr.is_active) return null;
+    return usr;
   }
 
-  async function getCurrentUser(init) {
-    const uid = getAuthUserId(init);
-    if (!uid) return null;
-    const rows = await sb(`users?id=eq.${uid}&select=id,name,email,role,is_active`);
-    return rows && rows[0] && rows[0].is_active ? rows[0] : null;
+  async function sha256Hex(arrayBuffer) {
+    const digest = await crypto.subtle.digest("SHA-256", arrayBuffer);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function isUnsafeZipPath(name) {
+    const norm = String(name || "").replace(/\\/g, "/");
+    if (norm.startsWith("/") || /^[a-zA-Z]:/.test(norm)) return true;
+    return norm.split("/").includes("..");
+  }
+
+  async function validateZipBlob(blob) {
+    if (!blob || typeof blob.arrayBuffer !== "function") throw new Error("No ZIP file selected");
+    if (blob.size <= 0) throw new Error("Uploaded file is empty");
+    if (blob.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`File exceeds maximum upload limit of ${MAX_UPLOAD_MB} MB`);
+    }
+    const buf = await blob.arrayBuffer();
+    const view = new DataView(buf);
+    const dec = new TextDecoder("utf-8");
+
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd === -1) throw new Error("Uploaded file is not a valid ZIP archive");
+
+    const totalEntries = view.getUint16(eocd + 10, true);
+    if (totalEntries === 0) throw new Error("ZIP archive contains no files");
+    if (totalEntries > ZIP_MAX_ENTRIES) {
+      throw new Error(`ZIP archive has too many entries (limit ${ZIP_MAX_ENTRIES})`);
+    }
+
+    let off = view.getUint32(eocd + 16, true);
+    let totalUncompressed = 0;
+    const manifest = [];
+    for (let i = 0; i < totalEntries; i++) {
+      if (off + 46 > buf.byteLength || view.getUint32(off, true) !== 0x02014b50) {
+        throw new Error("ZIP archive central directory is corrupted");
+      }
+      const gpbf = view.getUint16(off + 8, true);
+      if (gpbf & 0x1) throw new Error("Encrypted ZIP entries are not allowed");
+      const compSize = view.getUint32(off + 20, true);
+      const uncompSize = view.getUint32(off + 24, true);
+      const nLen = view.getUint16(off + 28, true);
+      const eLen = view.getUint16(off + 30, true);
+      const cLen = view.getUint16(off + 32, true);
+      const entryName = dec.decode(new Uint8Array(buf, off + 46, nLen)).replace(/\\/g, "/");
+      off += 46 + nLen + eLen + cLen;
+
+      if (isUnsafeZipPath(entryName)) {
+        throw new Error(`Unsafe path in ZIP archive: ${entryName}`);
+      }
+      if (entryName.endsWith("/")) continue;
+      if (uncompSize > ZIP_MAX_SINGLE_BYTES) {
+        throw new Error(`File inside ZIP exceeds max uncompressed size: ${entryName}`);
+      }
+      totalUncompressed += uncompSize;
+      if (totalUncompressed > ZIP_MAX_TOTAL_BYTES) {
+        throw new Error("ZIP archive exceeds maximum total uncompressed size (ZIP bomb protection)");
+      }
+      if (compSize > 0 && uncompSize / compSize > ZIP_MAX_RATIO) {
+        throw new Error(`Suspicious compression ratio detected in ZIP entry: ${entryName}`);
+      }
+      manifest.push(entryName);
+    }
+    if (!manifest.length) throw new Error("ZIP archive contains no files");
+
+    const hash = await sha256Hex(buf);
+    return { buf, manifest, sha256: hash, size: buf.byteLength };
+  }
+
+  function encodeObjectPath(objectPath) {
+    return objectPath.split("/").map(encodeURIComponent).join("/");
+  }
+
+  async function storageUpload(objectPath, arrayBuffer, accessToken) {
+    const r = await origFetch(`${SB_URL}/storage/v1/object/${encodeURIComponent(SB_BUCKET)}/${encodeObjectPath(objectPath)}`, {
+      method: "POST",
+      headers: {
+        apikey: SB_ANON_KEY,
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/zip",
+        "x-upsert": "false",
+      },
+      body: arrayBuffer,
+    });
+    if (!r.ok) {
+      const msg = await r.text().catch(() => "");
+      throw new Error(`Storage upload failed (${r.status}): ${msg || r.statusText}`);
+    }
+  }
+
+  async function storageDelete(objectPath, accessToken) {
+    await origFetch(`${SB_URL}/storage/v1/object/${encodeURIComponent(SB_BUCKET)}/${encodeObjectPath(objectPath)}`, {
+      method: "DELETE",
+      headers: { apikey: SB_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+    }).catch(() => {});
+  }
+
+  async function saveRealTaskZip({ taskId, stageType, originalName, zipBlob, uploadedBy, accessToken }) {
+    const validated = await validateZipBlob(zipBlob);
+    const existing = await sb(
+      `task_files?task_id=eq.${taskId}&stage_type=eq.${encodeURIComponent(stageType)}&select=id,version_no&order=version_no.desc&limit=1`,
+      {},
+      accessToken
+    );
+    const nextVer = existing && existing[0] ? Number(existing[0].version_no) + 1 : 1;
+    let safeName = sanitizeFilename(originalName, `task_${taskId}_${stageType}.zip`);
+    if (!safeName.toLowerCase().endsWith(".zip")) safeName = `${safeName}.zip`;
+    const objectPath = `task-${taskId}/${stageType}/v${nextVer}-${makeNonce()}/${safeName}`;
+
+    await storageUpload(objectPath, validated.buf, accessToken);
+
+    try {
+      await sb(
+        `task_files?task_id=eq.${taskId}&stage_type=eq.${encodeURIComponent(stageType)}&is_latest=eq.true`,
+        { method: "PATCH", body: JSON.stringify({ is_latest: false }) },
+        accessToken
+      );
+      const inserted = await sb(
+        "task_files",
+        {
+          method: "POST",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({
+            task_id: taskId,
+            stage_type: stageType,
+            version_no: nextVer,
+            original_folder_name: safeName,
+            storage_bucket: SB_BUCKET,
+            storage_path: objectPath,
+            file_size_bytes: validated.size,
+            sha256_hash: validated.sha256,
+            file_manifest: validated.manifest,
+            is_latest: true,
+            uploaded_by: uploadedBy,
+          }),
+        },
+        accessToken
+      );
+      if (!inserted || !inserted[0]) throw new Error("Failed to record file metadata in database");
+      return inserted[0];
+    } catch (dbErr) {
+      await storageDelete(objectPath, accessToken);
+      throw dbErr;
+    }
+  }
+
+  function parseCsv(text) {
+    const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
+    if (!lines.length) return [];
+    const splitLine = (line) => {
+      const res = [];
+      let cur = "", inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === "," && !inQ) {
+          res.push(cur.trim()); cur = "";
+        } else cur += ch;
+      }
+      res.push(cur.trim());
+      return res;
+    };
+    const headers = splitLine(lines[0]).map((h) => h.toLowerCase().trim());
+    return lines.slice(1).map((ln) => {
+      const vals = splitLine(ln);
+      const obj = {};
+      headers.forEach((h, idx) => { obj[h] = vals[idx] ?? ""; });
+      return obj;
+    });
   }
 
   function monthFilterBounds(period, reportingMonth) {
     const now = new Date();
     const ym = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
     if (period === "current_month") return ym(now);
-    if (period === "previous_month") {
-      const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-      return ym(prev);
-    }
-    if (reportingMonth) return reportingMonth;
+    if (period === "previous_month") return ym(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)));
+    if (reportingMonth && MONTH_RE.test(reportingMonth)) return reportingMonth;
     return null;
   }
 
-  async function loadEnrichedTasks(user, q = new URLSearchParams()) {
+  async function loadEnrichedTasks(user, accessToken, q = new URLSearchParams()) {
     const [tasks, cities, users, files, reviews, errors, dismissals] = await Promise.all([
-      sb("update_tasks?select=*&order=id.desc"),
-      sb("cities?select=*"),
-      sb("users?select=id,name,email,role,is_active"),
-      sb("task_files?select=*&order=version_no.desc"),
-      sb("qa_reviews?select=*&order=created_at.desc"),
-      sb("task_errors?select=*&order=created_at.desc"),
-      sb(`task_dismissals?user_id=eq.${user.id}&select=task_id`),
+      sb("update_tasks?select=*&order=id.desc", {}, accessToken),
+      sb("cities?select=*", {}, accessToken),
+      sb("users?select=id,name,email,role,lead_id,is_active", {}, accessToken),
+      sb("task_files?select=*&order=version_no.desc", {}, accessToken),
+      sb("qa_reviews?select=*&order=created_at.desc", {}, accessToken),
+      sb("task_errors?select=*&order=created_at.desc", {}, accessToken),
+      sb(`task_dismissals?user_id=eq.${user.id}&select=task_id`, {}, accessToken),
     ]);
 
     const cityMap = Object.fromEntries(cities.map((c) => [c.city_id, c]));
@@ -135,44 +333,20 @@
       const c = cityMap[t.city_id] || {};
       if (targetMonth && t.reporting_month !== targetMonth) continue;
       if (search && !String(t.city_id).toLowerCase().includes(search) && !String(c.city_name || "").toLowerCase().includes(search)) continue;
-      if (state && String(c.state || "").toUpperCase() !== state) continue;
+      if (state && toStateCode(c.state) !== state) continue;
       if (dataAssigneeId && t.data_assignee_id !== dataAssigneeId) continue;
       if (qaAssigneeId && t.qa_assignee_id !== qaAssigneeId) continue;
       if (dbUpdatedParam === "true" && !t.db_updated) continue;
       if (dbUpdatedParam === "false" && t.db_updated) continue;
       if (statusParam === "in_process") {
         if (!["assigned", "in_process"].includes(t.status) || t.is_on_hold) continue;
-      } else if (statusParam && t.status !== statusParam) {
-        continue;
-      }
+      } else if (statusParam && t.status !== statusParam) continue;
       if (isOnHoldParam === "true" && !t.is_on_hold) continue;
 
       const tFiles = files.filter((f) => f.task_id === t.id);
-      const allowedStages =
-        user.role === "data_team"
-          ? ["original_shp"]
-          : user.role === "data_team_lead"
-            ? ["original_shp", "data_team_submission"]
-            : user.role === "team_lead_qa"
-              ? ["data_team_submission"]
-              : user.role === "qa_team_lead"
-                ? ["data_team_submission", "qa_approved"]
-                : (user.role === "db_team" || user.role === "db_team_lead")
-                  ? ["qa_approved"]
-                  : ["original_shp", "data_team_submission", "qa_approved"];
-
-      const latestFiles = [];
-      for (const stg of allowedStages) {
-        const f = tFiles.find((x) => x.stage_type === stg && x.is_latest);
-        if (f) latestFiles.push({ id: f.id, stage_type: f.stage_type, version_no: f.version_no, original_folder_name: f.original_folder_name });
-      }
-
       const origFile = tFiles.find((x) => x.stage_type === "original_shp" && x.is_latest);
       const subFile = tFiles.find((x) => x.stage_type === "data_team_submission" && x.is_latest);
       const qaFile = tFiles.find((x) => x.stage_type === "qa_approved" && x.is_latest);
-      const hasOrig = Boolean(origFile || t.shp_received_at || !["monthly_required"].includes(t.status));
-      const hasSub = Boolean(subFile || ["ready_for_qa", "qa_completed"].includes(t.status) || t.submitted_for_qa_at);
-      const hasQa = Boolean(qaFile || t.status === "qa_completed" || t.qa_completed_at);
 
       const latestRev = reviews.find((r) => r.task_id === t.id) || null;
       const tErrs = errors.filter((e) => e.task_id === t.id);
@@ -186,163 +360,139 @@
         overlay_status: c.overlay_status || "No/NA",
         overlay_modified_date: c.overlay_modified_date || null,
         latest_modified_date: c.latest_modified_date || null,
+        data_lead_name: userMap[t.data_lead_id]?.name || null,
         data_assignee_name: userMap[t.data_assignee_id]?.name || null,
+        qa_lead_name: userMap[t.qa_lead_id]?.name || null,
         qa_assignee_name: userMap[t.qa_assignee_id]?.name || null,
+        db_lead_name: userMap[t.db_lead_id]?.name || null,
+        db_assignee_name: userMap[t.db_assignee_id]?.name || null,
         latest_qa_decision: latestRev?.decision || null,
         latest_qa_comment: latestRev?.comments || null,
         open_errors_count: openErrs.length,
         total_errors_count: tErrs.length,
-        original_file_id: ["admin", "data_team_lead", "data_team"].includes(user.role) ? (origFile ? origFile.id : (hasOrig ? t.id : null)) : null,
-        submission_file_id: ["admin", "data_team_lead", "qa_team_lead", "team_lead_qa"].includes(user.role) ? (subFile ? subFile.id : (hasSub ? t.id : null)) : null,
-        qa_file_id: ["admin", "qa_team_lead", "db_team_lead", "db_team"].includes(user.role) ? (qaFile ? qaFile.id : (hasQa ? t.id : null)) : null,
-        available_files: latestFiles,
+        original_file_id: ["admin", "data_team_lead", "data_team"].includes(user.role) && origFile ? origFile.id : null,
+        submission_file_id: ["admin", "data_team_lead", "qa_team_lead", "team_lead_qa"].includes(user.role) && subFile ? subFile.id : null,
+        qa_file_id: ["admin", "qa_team_lead", "db_team_lead", "db_team"].includes(user.role) && qaFile ? qaFile.id : null,
         is_dismissed: false,
       });
     }
     return out;
   }
 
-  const STATE_ABBR = {
-    "ALABAMA": "AL", "ALASKA": "AK", "ARIZONA": "AZ", "ARKANSAS": "AR", "CALIFORNIA": "CA",
-    "COLORADO": "CO", "CONNECTICUT": "CT", "DELAWARE": "DE", "DISTRICT OF COLUMBIA": "DC",
-    "FLORIDA": "FL", "GEORGIA": "GA", "HAWAII": "HI", "IDAHO": "ID", "ILLINOIS": "IL",
-    "INDIANA": "IN", "IOWA": "IA", "KANSAS": "KS", "KENTUCKY": "KY", "LOUISIANA": "LA",
-    "MAINE": "ME", "MARYLAND": "MD", "MASSACHUSETTS": "MA", "MICHIGAN": "MI", "MINNESOTA": "MN",
-    "MISSISSIPPI": "MS", "MISSOURI": "MO", "MONTANA": "MT", "NEBRASKA": "NE", "NEVADA": "NV",
-    "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY",
-    "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", "OHIO": "OH", "OKLAHOMA": "OK", "OREGON": "OR",
-    "PENNSYLVANIA": "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD",
-    "TENNESSEE": "TN", "TEXAS": "TX", "UTAH": "UT", "VERMONT": "VT", "VIRGINIA": "VA",
-    "WASHINGTON": "WA", "WEST VIRGINIA": "WV", "WISCONSIN": "WI", "WYOMING": "WY",
-  };
-  const toStateCode = (val) => {
-    const s = String(val || "").trim().toUpperCase();
-    return STATE_ABBR[s] || s.slice(0, 10);
-  };
-
-  function parseCsv(text) {
-    const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
-    if (!lines.length) return [];
-    const splitLine = (line) => {
-      const res = [];
-      let cur = "", inQ = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
-          else inQ = !inQ;
-        } else if (ch === "," && !inQ) {
-          res.push(cur.trim()); cur = "";
-        } else cur += ch;
-      }
-      res.push(cur.trim());
-      return res;
-    };
-    const headers = splitLine(lines[0]).map((h) => h.toLowerCase().trim());
-    return lines.slice(1).map((ln) => {
-      const vals = splitLine(ln);
-      const obj = {};
-      headers.forEach((h, idx) => { obj[h] = vals[idx] ?? ""; });
-      return obj;
-    });
-  }
-
   window.fetch = async (input, init = {}) => {
     const urlStr = typeof input === "string" ? input : input.url;
     const u = new URL(urlStr, "https://local.app");
-    if (!u.pathname.startsWith("/api/")) {
-      return origFetch(input, init);
-    }
+    if (!u.pathname.startsWith("/api/")) return origFetch(input, init);
 
     const method = (init.method || "GET").toUpperCase();
     const path = u.pathname;
+    let m = null;
 
     try {
-      let m = null;
-      // 1. Auth
+      // Real Supabase Auth login
       if (path === "/api/auth/login" && method === "POST") {
         const body = JSON.parse(init.body || "{}");
         const email = String(body.email || "").trim().toLowerCase();
         const password = String(body.password || "");
-        const rows = await sb(`users?email=ilike.${encodeURIComponent(email)}&select=id,name,email,role,is_active`);
-        const usr = rows && rows[0];
-        if (!usr || !usr.is_active || DEMO_PASSWORDS[email] !== password) {
-          return errRes("Invalid email or password", 401);
+        const authRes = await origFetch(`${SB_URL}/auth/v1/token?grant_type=password`, {
+          method: "POST",
+          headers: { apikey: SB_ANON_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const authData = await authRes.json().catch(() => ({}));
+        if (!authRes.ok || !authData.access_token) {
+          return errRes(authData.error_description || authData.msg || "Invalid email or password", 401);
         }
-        return jsonRes({ access_token: `sb_user_${usr.id}`, token_type: "bearer", user: usr });
+        const usr = await getAuthProfile(authData.access_token);
+        if (!usr) return errRes("User profile is missing or inactive in public.users", 403);
+        return jsonRes({ access_token: authData.access_token, token_type: "bearer", user: usr });
       }
 
-      const user = await getCurrentUser(init);
-      if (!user) return errRes("Not authenticated", 401);
+      const accessToken = extractBearer(init);
+      if (!accessToken) return errRes("Not authenticated", 401);
+      const user = await getAuthProfile(accessToken);
+      if (!user) return errRes("Invalid or expired session", 401);
 
-      if (path === "/api/auth/me" && method === "GET") {
-        return jsonRes(user);
+      const logHandoff = async (tid, cid, fromU, toU, label) => {
+        await sb(
+          "task_events",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              task_id: tid,
+              city_id: cid,
+              actor_id: fromU.id,
+              event_type: "handoff",
+              old_value: `${fromU.name} (${fromU.role})`,
+              new_value: `${toU.name} (${toU.role})`,
+              metadata: { from_user_id: fromU.id, from_user_name: fromU.name, from_role: fromU.role, to_user_id: toU.id, to_user_name: toU.name, to_role: toU.role, label },
+            }),
+          },
+          accessToken
+        );
+      };
+
+      if (path === "/api/auth/logout" && method === "POST") {
+        await origFetch(`${SB_URL}/auth/v1/logout`, {
+          method: "POST",
+          headers: { apikey: SB_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+        }).catch(() => {});
+        return jsonRes({ ok: true });
       }
+      if (path === "/api/auth/me" && method === "GET") return jsonRes(user);
 
-      if (path === "/api/auth/users") {
+      if (path === "/api/auth/users" && method === "GET") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
-        if (method === "GET") {
-          const rows = await sb("users?select=id,name,email,role,lead_id,is_active,created_at&order=role.asc,name.asc")
-            .catch(() => sb("users?select=id,name,email,role,is_active,created_at&order=role.asc,name.asc"));
-          return jsonRes(rows);
-        }
-        if (method === "POST") {
-          const body = JSON.parse(init.body || "{}");
-          DEMO_PASSWORDS[String(body.email || "").toLowerCase()] = body.password || "Pass@123";
-          const res = await sb("users", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ name: body.name, email: String(body.email || "").toLowerCase(), password_hash: "demo_hash", role: body.role, lead_id: body.lead_id || null, is_active: true }) });
-          return jsonRes(res[0], 201);
-        }
+        return jsonRes(await sb("users?select=id,name,email,role,lead_id,is_active,created_at&order=role.asc,name.asc", {}, accessToken));
+      }
+      if (path === "/api/auth/users" && method === "POST") {
+        return errRes("Create new users via Supabase Auth / Dashboard (or FastAPI backend) so passwords are securely hashed server-side.", 501);
       }
       m = path.match(/^\/api\/auth\/users\/(\d+)$/);
       if (m && method === "PATCH") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const uid = Number(m[1]);
         const body = JSON.parse(init.body || "{}");
+        if (uid === user.id && (body.is_active === false || (body.role && body.role !== "admin"))) {
+          return errRes("Admin cannot deactivate or demote their own account", 400);
+        }
         const patch = {};
         if (body.name !== undefined) patch.name = body.name;
         if (body.role !== undefined) patch.role = body.role;
         if (Object.prototype.hasOwnProperty.call(body, "lead_id")) patch.lead_id = body.lead_id;
         if (body.is_active !== undefined) patch.is_active = body.is_active;
-        const res = await sb(`users?id=eq.${uid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        const res = await sb(`users?id=eq.${uid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
         return jsonRes(res[0]);
       }
 
-      // 2. Cities & States
+      // Cities
       if (path === "/api/cities/states" && method === "GET") {
-        const cities = await sb("cities?select=state");
-        const states = [...new Set(cities.map((c) => c.state).filter(Boolean))].sort();
-        return jsonRes(states);
+        const rows = await sb("cities?select=state", {}, accessToken);
+        return jsonRes([...new Set(rows.map((r) => toStateCode(r.state)).filter(Boolean))].sort());
       }
-
       if (path === "/api/cities" && method === "GET") {
-        const [cities, tasks] = await Promise.all([sb("cities?select=*&order=city_id.asc"), sb("update_tasks?select=id,city_id,status,is_on_hold,db_updated")]);
-        const ovFilter = u.searchParams.get("overlay_status");
-        const activeOnly = u.searchParams.get("no_active_task") === "true";
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const [cities, tasks] = await Promise.all([sb("cities?select=*&order=city_id.asc", {}, accessToken), sb("update_tasks?select=city_id,status,db_updated", {}, accessToken)]);
         const search = (u.searchParams.get("search") || "").trim().toLowerCase();
         const state = (u.searchParams.get("state") || "").trim().toUpperCase();
-        const rows = cities.map((c) => {
+        const overlay = u.searchParams.get("overlay_status");
+        const noActive = u.searchParams.get("no_active_task") === "true";
+        const out = cities.map((c) => {
           const ct = tasks.filter((t) => t.city_id === c.city_id);
-          const latest = ct.sort((a, b) => b.id - a.id)[0] || null;
-          return {
-            ...c,
-            total_tasks_count: ct.length,
-            current_status: latest ? latest.status : null,
-            is_on_hold: latest ? Boolean(latest.is_on_hold) : false,
-            db_updated: latest ? Boolean(latest.db_updated) : false,
-          };
+          const latest = ct[ct.length - 1];
+          return { ...c, total_tasks_count: ct.length, current_status: latest?.status || null, db_updated: latest?.db_updated || false };
         }).filter((c) => {
-          if (ovFilter && (c.overlay_status || "No/NA") !== ovFilter) return false;
-          if (activeOnly && c.total_tasks > 0) return false;
-          if (state && String(c.state || "").toUpperCase() !== state) return false;
           if (search && !String(c.city_id).toLowerCase().includes(search) && !String(c.city_name || "").toLowerCase().includes(search)) return false;
+          if (state && toStateCode(c.state) !== state) return false;
+          if (overlay && c.overlay_status !== overlay) return false;
+          if (noActive && c.total_tasks_count > 0) return false;
           return true;
         });
-        return jsonRes(rows);
+        return jsonRes(out);
       }
-
       if (path === "/api/cities/import-master" && method === "POST") {
-        const file = init.body.get("file");
-        const parsed = parseCsv(await file.text());
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const parsed = parseCsv(await init.body.get("file").text());
         const upserts = parsed.map((r) => ({
           city_id: r["city id"] || r["city_id"] || r["cityid"] || r["id"] || "",
           city_name: r["city name"] || r["city_name"] || r["city"] || r["name"] || "",
@@ -351,98 +501,76 @@
           overlay_status: ["Yes/Done", "No/NA", "Yes/Pending"].includes(r["overlay"] || r["overlay_status"]) ? (r["overlay"] || r["overlay_status"]) : "No/NA",
         })).filter((r) => r.city_id && r.city_name && r.state);
         if (upserts.length) {
-          await sb("cities?on_conflict=city_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify(upserts) });
+          await sb("cities?on_conflict=city_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify(upserts) }, accessToken);
         }
         return jsonRes({ imported_or_updated: upserts.length });
       }
-
       m = path.match(/^\/api\/cities\/([^/]+)\/overlay$/);
       if (m && method === "PATCH") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
         const cid = decodeURIComponent(m[1]);
         const body = JSON.parse(init.body || "{}");
         const patch = {};
         if (body.overlay_status !== undefined && body.overlay_status !== null) patch.overlay_status = body.overlay_status;
         if (Object.prototype.hasOwnProperty.call(body, "overlay_modified_date")) patch.overlay_modified_date = body.overlay_modified_date || null;
-        const res = await sb(`cities?city_id=eq.${encodeURIComponent(cid)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+        const res = await sb(`cities?city_id=eq.${encodeURIComponent(cid)}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
         return jsonRes(res[0]);
       }
-
       m = path.match(/^\/api\/cities\/([^/]+)$/);
       if (m && method === "GET") {
         const cid = decodeURIComponent(m[1]);
-        const [cities, tasks, events] = await Promise.all([
-          sb(`cities?city_id=eq.${encodeURIComponent(cid)}`),
-          sb(`update_tasks?city_id=eq.${encodeURIComponent(cid)}&order=id.desc`),
-          sb(`task_events?city_id=eq.${encodeURIComponent(cid)}&order=created_at.desc`),
+        const [cities, tasks, events, files, reviews] = await Promise.all([
+          sb(`cities?city_id=eq.${encodeURIComponent(cid)}`, {}, accessToken),
+          sb(`update_tasks?city_id=eq.${encodeURIComponent(cid)}&order=id.desc`, {}, accessToken),
+          sb(`task_events?city_id=eq.${encodeURIComponent(cid)}&order=created_at.desc`, {}, accessToken),
+          sb("task_files?select=id,task_id,stage_type,version_no,original_folder_name,file_size_bytes,sha256_hash,is_latest", {}, accessToken),
+          sb("qa_reviews?select=*", {}, accessToken),
         ]);
         if (!cities[0]) return errRes("City not found", 404);
-        return jsonRes({ city: cities[0], tasks, files: [], reviews: [], events });
+        const enriched = tasks.map((t) => ({
+          ...t,
+          files: files.filter((f) => f.task_id === t.id),
+          qa_reviews: reviews.filter((r) => r.task_id === t.id),
+          timeline: events.filter((e) => e.task_id === t.id),
+        }));
+        return jsonRes({ city: cities[0], tasks: enriched });
       }
 
-      // 3. Assignees & Tasks
+      // Tasks & Assignees
       if (path === "/api/tasks/assignees" && method === "GET") {
-        const users = await sb("users?is_active=eq.true&select=id,name,email,role,lead_id&order=name.asc")
-          .catch(() => sb("users?is_active=eq.true&select=id,name,email,role&order=name.asc"));
+        if (!["admin", "data_team_lead", "qa_team_lead", "db_team_lead"].includes(user.role)) return errRes("Forbidden", 403);
+        const users = await sb("users?is_active=eq.true&select=id,name,role,lead_id&order=name.asc", {}, accessToken);
         return jsonRes({
-          data_team_lead: users.filter((u) => u.role === "data_team_lead"),
-          qa_team_lead: users.filter((u) => u.role === "qa_team_lead"),
-          db_team_lead: users.filter((u) => u.role === "db_team_lead"),
-          data_team: users.filter((u) => u.role === "data_team" && (user.role !== "data_team_lead" || u.lead_id === user.id)),
-          team_lead_qa: users.filter((u) => u.role === "team_lead_qa" && (user.role !== "qa_team_lead" || u.lead_id === user.id)),
-          db_team: users.filter((u) => u.role === "db_team" && (user.role !== "db_team_lead" || u.lead_id === user.id)),
+          data_team_lead: users.filter((x) => x.role === "data_team_lead"),
+          qa_team_lead: users.filter((x) => x.role === "qa_team_lead"),
+          db_team_lead: users.filter((x) => x.role === "db_team_lead"),
+          data_team: users.filter((x) => x.role === "data_team" && (user.role !== "data_team_lead" || x.lead_id === user.id)),
+          team_lead_qa: users.filter((x) => x.role === "team_lead_qa" && (user.role !== "qa_team_lead" || x.lead_id === user.id)),
+          db_team: users.filter((x) => x.role === "db_team" && (user.role !== "db_team_lead" || x.lead_id === user.id)),
         });
       }
-
       if (path === "/api/tasks" && method === "GET") {
-        return jsonRes(await loadEnrichedTasks(user, u.searchParams));
+        return jsonRes(await loadEnrichedTasks(user, accessToken, u.searchParams));
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/change-type$/);
       if (m && method === "PATCH") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ change_type: body.change_type || null }) });
+        const res = await sb(`update_tasks?id=eq.${Number(m[1])}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ change_type: JSON.parse(init.body || "{}").change_type || null }) }, accessToken);
         return jsonRes(res[0]);
       }
-
-      const encodeFileToDataUrl = async (fileBlob, fallbackPath) => {
-        if (!fileBlob || typeof fileBlob.arrayBuffer !== "function") return fallbackPath;
-        if (fileBlob.size > 5 * 1024 * 1024) return fallbackPath;
-        const bytes = new Uint8Array(await fileBlob.arrayBuffer());
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) {
-          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-        }
-        return `data:application/zip;base64,${btoa(bin)}`;
-      };
-
-      const logHandoff = async (tid, cid, fromU, toU, label) => {
-        await sb("task_events", {
-          method: "POST",
-          body: JSON.stringify({
-            task_id: tid,
-            city_id: cid,
-            actor_id: fromU.id,
-            event_type: "handoff",
-            old_value: `${fromU.name} (${fromU.role})`,
-            new_value: `${toU.name} (${toU.role})`,
-            metadata: { from_user_id: fromU.id, from_user_name: fromU.name, from_role: fromU.role, to_user_id: toU.id, to_user_name: toU.name, to_role: toU.role, label },
-          }),
-        }).catch(() => {});
-      };
 
       m = path.match(/^\/api\/tasks\/(\d+)\/assign-data-lead$/);
       if (m && method === "POST") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const lid = Number(body.lead_id);
-        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${lid}&is_active=eq.true`)]);
+        const lid = Number(JSON.parse(init.body || "{}").lead_id);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true`, {}, accessToken)]);
         const cur = tasks[0], lead = leads[0];
-        if (!cur || !lead || lead.role !== "data_team_lead") return errRes("Invalid Data Team Lead", 400);
+        if (!cur || cur.db_updated) return errRes("Task not found or already completed", 400);
+        if (!lead || lead.role !== "data_team_lead") return errRes("Invalid Data Team Lead", 400);
         const newStatus = ["monthly_required", "shp_received"].includes(cur.status) ? "assigned" : cur.status;
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_lead_id: lid, handoff_holder: "data_team_lead", status: newStatus, assigned_at: cur.assigned_at || new Date().toISOString() }) });
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_lead_id: lid, handoff_holder: "data_team_lead", status: newStatus, assigned_at: cur.assigned_at || new Date().toISOString() }) }, accessToken);
         await logHandoff(tid, cur.city_id, user, lead, "Admin to Data Lead");
         return jsonRes(res[0]);
       }
@@ -451,34 +579,73 @@
       if (m && method === "POST") {
         if (user.role !== "data_team_lead") return errRes("Only Data Team Lead can assign Data Members", 403);
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const uid = Number(body.data_assignee_id);
-        const [tasks, errs, cities, mems] = await Promise.all([sb("update_tasks?select=id,city_id,status,data_lead_id,data_assignee_id"), sb("task_errors?target_role=eq.data_team&is_resolved=eq.false"), sb("cities?select=city_id,city_name,state"), sb(`users?id=eq.${uid}&is_active=eq.true`)]);
-        const cur = tasks.find((t) => t.id === tid);
-        const mem = mems[0];
+        const uid = Number(JSON.parse(init.body || "{}").data_assignee_id);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${uid}&is_active=eq.true`, {}, accessToken)]);
+        const cur = tasks[0], mem = mems[0];
         if (!cur || cur.data_lead_id !== user.id) return errRes("Task not in your queue", 403);
-        if (!mem || mem.role !== "data_team" || mem.lead_id !== user.id) return errRes("You can only assign Members of your own team", 403);
-        const blk = errs.find((e) => {
-          const et = tasks.find((t) => t.id === e.task_id);
-          return et && et.data_assignee_id === uid && et.id !== tid;
-        });
-        if (blk) {
-          const c = cities.find((x) => x.city_id === blk.city_id) || {};
-          return errRes(`Cannot assign new task: member has an unresolved error on Task #${blk.task_id} (${c.city_name || ""}, ${c.state || ""}). Resolve it first.`, 400);
-        }
-        const newStatus = ["monthly_required", "shp_received"].includes(cur?.status) ? "assigned" : cur?.status;
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_assignee_id: uid, handoff_holder: "data_team", status: newStatus, assigned_at: new Date().toISOString() }) });
+        if (!mem || mem.role !== "data_team" || mem.lead_id !== user.id) return errRes("Member does not belong to your team", 403);
+        const newStatus = ["monthly_required", "shp_received"].includes(cur.status) ? "assigned" : cur.status;
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ data_assignee_id: uid, handoff_holder: "data_team", status: newStatus, assigned_at: new Date().toISOString() }) }, accessToken);
         await logHandoff(tid, cur.city_id, user, mem, "Data Lead to Data Member");
         return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/work-status$/);
+      if (m && method === "POST") {
+        if (!["admin", "data_team"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const patch = body.action === "start_process"
+          ? { status: "in_process", is_on_hold: false, hold_reason: null, work_started_at: new Date().toISOString() }
+          : body.action === "hold"
+            ? { is_on_hold: true, hold_reason: body.hold_reason || "On Hold", hold_started_at: new Date().toISOString() }
+            : { is_on_hold: false, hold_reason: null };
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/submit-updated$/);
+      if (m && method === "POST") {
+        if (!["admin", "data_team"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const rows = await sb(`update_tasks?id=eq.${tid}`, {}, accessToken);
+        const cur = rows[0];
+        if (!cur) return errRes("Task not found", 404);
+        if (user.role === "data_team" && cur.data_assignee_id !== user.id) return errRes("Task not assigned to you", 403);
+        if (!["assigned", "in_process"].includes(cur.status)) return errRes("Only Assigned/In Process tasks can be submitted", 400);
+
+        const upFile = init.body.get("file");
+        const savedFile = await saveRealTaskZip({
+          taskId: tid,
+          stageType: "data_team_submission",
+          originalName: upFile?.name || `task_${tid}_submission.zip`,
+          zipBlob: upFile,
+          uploadedBy: user.id,
+          accessToken,
+        });
+
+        const patch = { handoff_holder: "data_team_lead", is_on_hold: false, hold_reason: null, submitted_for_qa_at: new Date().toISOString() };
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        const leadRow = cur.data_lead_id
+          ? (await sb(`users?id=eq.${cur.data_lead_id}`, {}, accessToken))[0]
+          : (await sb("users?role=eq.data_team_lead&is_active=eq.true&limit=1", {}, accessToken))[0];
+        if (leadRow) await logHandoff(tid, cur.city_id, user, leadRow, "Data Member to Data Lead");
+        return jsonRes({ task: res[0], file: savedFile });
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/data-lead-send-admin$/);
       if (m && method === "POST") {
         if (user.role !== "data_team_lead") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb("users?role=eq.admin&is_active=eq.true&limit=1")]);
+        const [tasks, subFiles, admins] = await Promise.all([
+          sb(`update_tasks?id=eq.${tid}`, {}, accessToken),
+          sb(`task_files?task_id=eq.${tid}&stage_type=eq.data_team_submission&is_latest=eq.true&limit=1`, {}, accessToken),
+          sb("users?role=eq.admin&is_active=eq.true&limit=1", {}, accessToken),
+        ]);
         const cur = tasks[0];
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: "admin", submitted_for_qa_at: new Date().toISOString() }) });
+        if (!cur || cur.data_lead_id !== user.id) return errRes("Task not in your Data queue", 403);
+        if (!subFiles || !subFiles[0]) return errRes("Cannot send to Admin: no real Data Team submission ZIP uploaded", 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: "admin", submitted_for_qa_at: new Date().toISOString() }) }, accessToken);
         if (admins[0]) await logHandoff(tid, cur.city_id, user, admins[0], "Data Lead to Admin");
         return jsonRes(res[0]);
       }
@@ -487,12 +654,12 @@
       if (m && method === "POST") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const lid = Number(body.lead_id);
-        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${lid}&is_active=eq.true`)]);
+        const lid = Number(JSON.parse(init.body || "{}").lead_id);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true`, {}, accessToken)]);
         const cur = tasks[0], lead = leads[0];
-        if (!cur || !lead || lead.role !== "qa_team_lead") return errRes("Invalid QA Team Lead", 400);
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_lead_id: lid, handoff_holder: "qa_team_lead", qa_assigned_at: cur.qa_assigned_at || new Date().toISOString() }) });
+        if (!cur || cur.status !== "ready_for_qa") return errRes("Only Ready for QA tasks can be assigned to QA Lead", 400);
+        if (!lead || lead.role !== "qa_team_lead") return errRes("Invalid QA Team Lead", 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_lead_id: lid, handoff_holder: "qa_team_lead", qa_assigned_at: cur.qa_assigned_at || new Date().toISOString() }) }, accessToken);
         await logHandoff(tid, cur.city_id, user, lead, "Admin to QA Lead");
         return jsonRes(res[0]);
       }
@@ -501,30 +668,108 @@
       if (m && method === "POST") {
         if (user.role !== "qa_team_lead") return errRes("Only QA Team Lead can assign QA Members", 403);
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const qid = Number(body.qa_assignee_id);
-        const [tasks, errs, mems] = await Promise.all([sb("update_tasks?select=id,city_id,qa_lead_id,qa_assignee_id"), sb("task_errors?target_role=eq.team_lead_qa&is_resolved=eq.false"), sb(`users?id=eq.${qid}&is_active=eq.true`)]);
-        const cur = tasks.find((t) => t.id === tid);
-        const mem = mems[0];
+        const qid = Number(JSON.parse(init.body || "{}").qa_assignee_id);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${qid}&is_active=eq.true`, {}, accessToken)]);
+        const cur = tasks[0], mem = mems[0];
         if (!cur || cur.qa_lead_id !== user.id) return errRes("Task not in your QA queue", 403);
-        if (!mem || mem.role !== "team_lead_qa" || mem.lead_id !== user.id) return errRes("You can only assign Members of your own team", 403);
-        const blk = errs.find((e) => {
-          const et = tasks.find((t) => t.id === e.task_id);
-          return et && et.qa_assignee_id === qid && et.id !== tid;
-        });
-        if (blk) return errRes(`Cannot assign new QA task: QA Member has an unresolved QA error on Task #${blk.task_id}.`, 400);
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_assignee_id: qid, handoff_holder: "team_lead_qa", qa_assigned_at: new Date().toISOString() }) });
+        if (!mem || mem.role !== "team_lead_qa" || mem.lead_id !== user.id) return errRes("Member does not belong to your QA team", 403);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ qa_assignee_id: qid, handoff_holder: "team_lead_qa", qa_assigned_at: new Date().toISOString() }) }, accessToken);
         await logHandoff(tid, cur.city_id, user, mem, "QA Lead to QA Member");
         return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/qa-zones$/);
+      if (m && method === "PATCH") {
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const b = JSON.parse(init.body || "{}");
+        const cz = Math.max(0, Number(b.city_zones || 0));
+        const az = Math.max(0, Number(b.applied_zones || 0));
+        const zc = b.zones_covered !== undefined && b.zones_covered !== null ? Math.max(0, Number(b.zones_covered)) : cz + az;
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ city_zones: cz, applied_zones: az, zones_covered: zc }) }, accessToken);
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/accuracy$/);
+      if (m && method === "PATCH") {
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const b = JSON.parse(init.body || "{}");
+        const patch = {};
+        if (b.data_accuracy_pct !== undefined && b.data_accuracy_pct !== null) patch.data_accuracy_pct = Math.min(100, Math.max(0, Number(b.data_accuracy_pct)));
+        if (b.qa_accuracy_pct !== undefined && b.qa_accuracy_pct !== null) patch.qa_accuracy_pct = Math.min(100, Math.max(0, Number(b.qa_accuracy_pct)));
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/qa-return$/);
+      if (m && method === "POST") {
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const t = (await sb(`update_tasks?id=eq.${tid}`, {}, accessToken))[0];
+        if (!t || t.status !== "ready_for_qa") return errRes("Only Ready for QA tasks can be returned", 400);
+        if (user.role === "team_lead_qa" && t.qa_assignee_id !== user.id) return errRes("Task not assigned to you", 403);
+        await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "returned_for_correction", city_zones: t.city_zones, applied_zones: t.applied_zones, zones_covered: t.zones_covered, comments: body.comments }) }, accessToken);
+        await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "data_team", comment: body.comments }) }, accessToken);
+        const patch = { status: "in_process", handoff_holder: "data_team", submitted_for_qa_at: null, qa_mistakes_notes: body.comments };
+        if (body.data_accuracy_pct !== undefined && body.data_accuracy_pct !== null) patch.data_accuracy_pct = Number(body.data_accuracy_pct);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        const dMem = t.data_assignee_id ? (await sb(`users?id=eq.${t.data_assignee_id}`, {}, accessToken))[0] : null;
+        if (dMem) await logHandoff(tid, t.city_id, user, dMem, "QA Member Returned to Data Member");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/qa-approve$/);
+      if (m && method === "POST") {
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const t = (await sb(`update_tasks?id=eq.${tid}`, {}, accessToken))[0];
+        if (!t || t.status !== "ready_for_qa") return errRes("Task is not Ready for QA", 400);
+        if (user.role === "team_lead_qa" && t.qa_assignee_id !== user.id) return errRes("Task not assigned to you", 403);
+
+        const fd = init.body;
+        const qaFile = fd.get("file");
+        const savedQaFile = await saveRealTaskZip({
+          taskId: tid,
+          stageType: "qa_approved",
+          originalName: qaFile?.name || `task_${tid}_qa_approved.zip`,
+          zipBlob: qaFile,
+          uploadedBy: user.id,
+          accessToken,
+        });
+
+        const acc = fd.get("data_accuracy_pct");
+        const notes = fd.get("mistakes_notes") || "";
+        const cz = fd.get("city_zones") !== null ? Math.max(0, Number(fd.get("city_zones"))) : t.city_zones;
+        const az = fd.get("applied_zones") !== null ? Math.max(0, Number(fd.get("applied_zones"))) : t.applied_zones;
+        const zc = fd.get("zones_covered") !== null ? Math.max(0, Number(fd.get("zones_covered"))) : cz + az;
+        await sb(`task_errors?task_id=eq.${tid}&is_resolved=eq.false`, { method: "PATCH", body: JSON.stringify({ is_resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) }, accessToken);
+        await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, task_file_id: savedQaFile.id, qa_user_id: user.id, decision: "approved", city_zones: cz, applied_zones: az, zones_covered: zc, comments: notes || "QA approved" }) }, accessToken);
+        const patch = { handoff_holder: "qa_team_lead", qa_assignee_id: t.qa_assignee_id || user.id, qa_completed_at: new Date().toISOString(), city_zones: cz, applied_zones: az, zones_covered: zc, db_is_qa_mistake: false };
+        if (acc !== null && acc !== "") patch.data_accuracy_pct = Math.min(100, Math.max(0, Number(acc)));
+        if (notes.trim()) patch.qa_mistakes_notes = notes.trim();
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        const qLead = t.qa_lead_id
+          ? (await sb(`users?id=eq.${t.qa_lead_id}`, {}, accessToken))[0]
+          : (await sb("users?role=eq.qa_team_lead&is_active=eq.true&limit=1", {}, accessToken))[0];
+        if (qLead) await logHandoff(tid, t.city_id, user, qLead, "QA Member to QA Lead");
+        return jsonRes({ task: res[0], file: savedQaFile });
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/qa-lead-send-admin$/);
       if (m && method === "POST") {
         if (user.role !== "qa_team_lead") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb("users?role=eq.admin&is_active=eq.true&limit=1")]);
+        const [tasks, qaFiles, admins] = await Promise.all([
+          sb(`update_tasks?id=eq.${tid}`, {}, accessToken),
+          sb(`task_files?task_id=eq.${tid}&stage_type=eq.qa_approved&is_latest=eq.true&limit=1`, {}, accessToken),
+          sb("users?role=eq.admin&is_active=eq.true&limit=1", {}, accessToken),
+        ]);
         const cur = tasks[0];
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "qa_completed", handoff_holder: "admin", qa_completed_at: new Date().toISOString(), db_is_qa_mistake: false }) });
+        if (!cur || cur.qa_lead_id !== user.id) return errRes("Task not in your QA queue", 403);
+        if (!qaFiles || !qaFiles[0] || !cur.qa_completed_at) return errRes("Cannot send to Admin: QA approval and real QA ZIP required", 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "qa_completed", handoff_holder: "admin", db_is_qa_mistake: false }) }, accessToken);
         if (admins[0]) await logHandoff(tid, cur.city_id, user, admins[0], "QA Lead to Admin");
         return jsonRes(res[0]);
       }
@@ -533,12 +778,12 @@
       if (m && method === "POST") {
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const lid = Number(body.lead_id);
-        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${lid}&is_active=eq.true`)]);
+        const lid = Number(JSON.parse(init.body || "{}").lead_id);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true`, {}, accessToken)]);
         const cur = tasks[0], lead = leads[0];
-        if (!cur || !lead || lead.role !== "db_team_lead") return errRes("Invalid Database Team Lead", 400);
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ db_lead_id: lid, handoff_holder: "db_team_lead" }) });
+        if (!cur || cur.status !== "qa_completed" || cur.db_updated) return errRes("Only pending QA-Completed tasks can be assigned to DB Lead", 400);
+        if (!lead || lead.role !== "db_team_lead") return errRes("Invalid Database Team Lead", 400);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ db_lead_id: lid, handoff_holder: "db_team_lead" }) }, accessToken);
         await logHandoff(tid, cur.city_id, user, lead, "Admin to Database Lead");
         return jsonRes(res[0]);
       }
@@ -547,14 +792,45 @@
       if (m && method === "POST") {
         if (user.role !== "db_team_lead") return errRes("Only Database Team Lead can assign DB Members", 403);
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const mid = Number(body.db_assignee_id);
-        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb(`users?id=eq.${mid}&is_active=eq.true`)]);
+        const mid = Number(JSON.parse(init.body || "{}").db_assignee_id);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${mid}&is_active=eq.true`, {}, accessToken)]);
         const cur = tasks[0], mem = mems[0];
         if (!cur || cur.db_lead_id !== user.id) return errRes("Task not in your DB queue", 403);
-        if (!mem || mem.role !== "db_team" || mem.lead_id !== user.id) return errRes("You can only assign Members of your own team", 403);
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ db_assignee_id: mid, handoff_holder: "db_team" }) });
+        if (!mem || mem.role !== "db_team" || mem.lead_id !== user.id) return errRes("Member does not belong to your DB team", 403);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ db_assignee_id: mid, handoff_holder: "db_team" }) }, accessToken);
         await logHandoff(tid, cur.city_id, user, mem, "Database Lead to Database Member");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/db-return-qa$/);
+      if (m && method === "POST") {
+        if (!["admin", "db_team"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const t = (await sb(`update_tasks?id=eq.${tid}`, {}, accessToken))[0];
+        if (!t || t.status !== "qa_completed" || t.db_updated) return errRes("Cannot return this task to QA", 400);
+        if (user.role === "db_team" && t.db_assignee_id !== user.id) return errRes("Task not assigned to you", 403);
+        await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "team_lead_qa", comment: body.comments }) }, accessToken);
+        const nextHolder = t.qa_assignee_id ? "team_lead_qa" : "qa_team_lead";
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: nextHolder, qa_completed_at: null, db_notes: body.comments, db_is_qa_mistake: true, qa_accuracy_pct: body.qa_accuracy_pct }) }, accessToken);
+        const qTarget = t.qa_assignee_id ? (await sb(`users?id=eq.${t.qa_assignee_id}`, {}, accessToken))[0] : (t.qa_lead_id ? (await sb(`users?id=eq.${t.qa_lead_id}`, {}, accessToken))[0] : null);
+        if (qTarget) await logHandoff(tid, t.city_id, user, qTarget, t.qa_assignee_id ? "Database Member Returned to QA Member" : "Database Member Returned to QA Lead");
+        return jsonRes(res[0]);
+      }
+
+      m = path.match(/^\/api\/tasks\/(\d+)\/db-confirm$/);
+      if (m && method === "POST") {
+        if (!["admin", "db_team"].includes(user.role)) return errRes("Forbidden", 403);
+        const tid = Number(m[1]);
+        const body = JSON.parse(init.body || "{}");
+        const t = (await sb(`update_tasks?id=eq.${tid}`, {}, accessToken))[0];
+        if (!t || t.status !== "qa_completed") return errRes("Only QA Completed tasks can be confirmed", 400);
+        if (user.role === "db_team" && t.db_assignee_id !== user.id) return errRes("Task not assigned to you", 403);
+        const patch = { db_updated: true, db_updated_by: user.id, db_updated_at: new Date().toISOString(), handoff_holder: "db_team_lead" };
+        if (body.notes) patch.db_notes = body.notes;
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        const dLead = t.db_lead_id ? (await sb(`users?id=eq.${t.db_lead_id}`, {}, accessToken))[0] : (await sb("users?role=eq.db_team_lead&is_active=eq.true&limit=1", {}, accessToken))[0];
+        if (dLead) await logHandoff(tid, t.city_id, user, dLead, "Database Member to Database Lead");
         return jsonRes(res[0]);
       }
 
@@ -562,211 +838,97 @@
       if (m && method === "POST") {
         if (user.role !== "db_team_lead") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`), sb("users?role=eq.admin&is_active=eq.true&limit=1")]);
+        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb("users?role=eq.admin&is_active=eq.true&limit=1", {}, accessToken)]);
         const cur = tasks[0];
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ handoff_holder: "admin" }) });
+        if (!cur || cur.db_lead_id !== user.id) return errRes("Task not in your DB queue", 403);
+        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ handoff_holder: "admin" }) }, accessToken);
         if (admins[0]) await logHandoff(tid, cur.city_id, user, admins[0], "Database Lead to Admin");
         return jsonRes(res[0]);
       }
 
-      m = path.match(/^\/api\/tasks\/(\d+)\/work-status$/);
-      if (m && method === "POST") {
+      // Real Private Storage Download (NO dummy ZIPs ever!)
+      m = path.match(/^\/api\/tasks\/(\d+)\/files\/(\d+)\/download$/);
+      if (m && method === "GET") {
         const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const patch =
-          body.action === "start_process"
-            ? { status: "in_process", is_on_hold: false, hold_reason: null, work_started_at: new Date().toISOString() }
-            : body.action === "hold"
-              ? { is_on_hold: true, hold_reason: body.hold_reason || "On Hold", hold_started_at: new Date().toISOString() }
-              : { is_on_hold: false, hold_reason: null };
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        return jsonRes(res[0]);
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/qa-zones$/);
-      if (m && method === "PATCH") {
-        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const cz = Math.max(0, Number(body.city_zones || 0));
-        const az = Math.max(0, Number(body.applied_zones || 0));
-        const zc = body.zones_covered !== undefined && body.zones_covered !== null ? Math.max(0, Number(body.zones_covered)) : (cz + az);
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ city_zones: cz, applied_zones: az, zones_covered: zc }) });
-        return jsonRes(res[0]);
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/data-zones$/);
-      if (m && method === "PATCH") {
-        if (!["admin", "data_team"].includes(user.role)) return errRes("Forbidden", 403);
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const cz = Math.max(0, Number(body.city_zones || 0));
-        const az = Math.max(0, Number(body.applied_zones || 0));
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ city_zones: cz, applied_zones: az, zones_covered: cz + az }) });
-        return jsonRes(res[0]);
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/submit-updated$/);
-      if (m && method === "POST") {
-        const tid = Number(m[1]);
-        const fd = init.body;
-        const cz = fd.get("city_zones") !== null ? Math.max(0, Number(fd.get("city_zones"))) : null;
-        const az = fd.get("applied_zones") !== null ? Math.max(0, Number(fd.get("applied_zones"))) : null;
-        const patch = { handoff_holder: "data_team_lead", is_on_hold: false, hold_reason: null, submitted_for_qa_at: new Date().toISOString() };
-        if (cz !== null && az !== null) {
-          patch.city_zones = cz; patch.applied_zones = az; patch.zones_covered = cz + az;
+        const fid = Number(m[2]);
+        const rows = await sb(`task_files?id=eq.${fid}&task_id=eq.${tid}&select=id,task_id,stage_type,original_folder_name,storage_bucket,storage_path`, {}, accessToken);
+        const rec = rows && rows[0];
+        if (!rec) return errRes("File not found or access denied", 404);
+        // Defense-in-depth authorization check (in addition to Supabase RLS & Storage policies)
+        if (user.role !== "admin") {
+          const tRows = await sb(`update_tasks?id=eq.${tid}&select=id,status,data_lead_id,data_assignee_id,qa_lead_id,qa_assignee_id,db_lead_id,db_assignee_id`, {}, accessToken);
+          const task = tRows && tRows[0];
+          if (!task) return errRes("Access denied: task not accessible", 403);
+          const r = user.role;
+          const uid = user.id;
+          const st = rec.stage_type;
+          const ok =
+            (r === "data_team_lead" && task.data_lead_id === uid && (st === "original_shp" || st === "data_team_submission")) ||
+            (r === "data_team" && task.data_assignee_id === uid && st === "original_shp") ||
+            (r === "qa_team_lead" && task.qa_lead_id === uid && (st === "data_team_submission" || st === "qa_approved")) ||
+            (r === "team_lead_qa" && task.qa_assignee_id === uid && st === "data_team_submission") ||
+            (r === "db_team_lead" && task.db_lead_id === uid && task.status === "qa_completed" && st === "qa_approved") ||
+            (r === "db_team" && task.db_assignee_id === uid && task.status === "qa_completed" && st === "qa_approved");
+          if (!ok) return errRes("Access denied: you are not authorized to download this file", 403);
         }
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        const leadRow = (await sb("users?role=eq.data_team_lead&is_active=eq.true&limit=1"))[0];
-        if (leadRow && res[0]) await logHandoff(tid, res[0].city_id, user, leadRow, "Data Member to Data Lead");
-        await sb(`task_files?task_id=eq.${tid}&stage_type=eq.data_team_submission`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
-        const upFile = fd.get("file");
-        const upData = await encodeFileToDataUrl(upFile, `supabase/task_${tid}/submission`);
-        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "data_team_submission", version_no: 1, original_folder_name: upFile?.name || `task_${tid}_submission.zip`, storage_path: upData, file_size_bytes: upFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
-        return jsonRes({ task: res[0], file: { id: tid } });
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/accuracy$/);
-      if (m && method === "PATCH") {
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const patch = {};
-        if (body.data_accuracy_pct !== undefined && body.data_accuracy_pct !== null) patch.data_accuracy_pct = body.data_accuracy_pct;
-        if (body.qa_accuracy_pct !== undefined && body.qa_accuracy_pct !== null) patch.qa_accuracy_pct = body.qa_accuracy_pct;
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        return jsonRes(res[0]);
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/qa-return$/);
-      if (m && method === "POST") {
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const rows = await sb(`update_tasks?id=eq.${tid}`);
-        const t = rows[0];
-        await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "returned_for_correction", city_zones: t.city_zones, applied_zones: t.applied_zones, zones_covered: t.zones_covered, comments: body.comments }) });
-        await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "data_team", comment: body.comments }) });
-        const patch = { status: "in_process", handoff_holder: "data_team", submitted_for_qa_at: null, qa_mistakes_notes: body.comments };
-        if (body.data_accuracy_pct !== undefined && body.data_accuracy_pct !== null) patch.data_accuracy_pct = body.data_accuracy_pct;
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        const dMem = t.data_assignee_id ? (await sb(`users?id=eq.${t.data_assignee_id}`))[0] : null;
-        if (dMem) await logHandoff(tid, t.city_id, user, dMem, "QA Member Returned to Data Member");
-        return jsonRes(res[0]);
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/qa-approve$/);
-      if (m && method === "POST") {
-        const tid = Number(m[1]);
-        const fd = init.body;
-        const rows = await sb(`update_tasks?id=eq.${tid}`);
-        const t = rows[0];
-        const acc = fd.get("data_accuracy_pct");
-        const notes = fd.get("mistakes_notes") || "";
-        const cz = fd.get("city_zones") !== null ? Math.max(0, Number(fd.get("city_zones"))) : t.city_zones;
-        const az = fd.get("applied_zones") !== null ? Math.max(0, Number(fd.get("applied_zones"))) : t.applied_zones;
-        const zc = fd.get("zones_covered") !== null ? Math.max(0, Number(fd.get("zones_covered"))) : (cz + az);
-        await sb(`task_errors?task_id=eq.${tid}&is_resolved=eq.false`, { method: "PATCH", body: JSON.stringify({ is_resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) });
-        await sb("qa_reviews", { method: "POST", body: JSON.stringify({ task_id: tid, qa_user_id: user.id, decision: "approved", city_zones: cz, applied_zones: az, zones_covered: zc, comments: notes || "QA approved" }) });
-        const patch = { handoff_holder: "qa_team_lead", qa_assignee_id: t.qa_assignee_id || user.id, qa_completed_at: new Date().toISOString(), city_zones: cz, applied_zones: az, zones_covered: zc, db_is_qa_mistake: false };
-        if (acc !== null && acc !== "") patch.data_accuracy_pct = Number(acc);
-        if (notes.trim()) patch.qa_mistakes_notes = notes.trim();
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        const qLeadRow = (await sb("users?role=eq.qa_team_lead&is_active=eq.true&limit=1"))[0];
-        if (qLeadRow && res[0]) await logHandoff(tid, res[0].city_id, user, qLeadRow, "QA Member to QA Lead");
-        await sb(`task_files?task_id=eq.${tid}&stage_type=eq.qa_approved`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
-        const qaFile = fd.get("file");
-        const qaData = await encodeFileToDataUrl(qaFile, `supabase/task_${tid}/qa_approved`);
-        await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: tid, stage_type: "qa_approved", version_no: 1, original_folder_name: qaFile?.name || `task_${tid}_qa_approved.zip`, storage_path: qaData, file_size_bytes: qaFile?.size || 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
-        return jsonRes({ task: res[0], file: { id: tid } });
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/db-return-qa$/);
-      if (m && method === "POST") {
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const rows = await sb(`update_tasks?id=eq.${tid}`);
-        const t = rows[0];
-        await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "team_lead_qa", comment: body.comments }) });
-        const nextHolder = t.qa_assignee_id ? "team_lead_qa" : "qa_team_lead";
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: nextHolder, qa_completed_at: null, db_notes: body.comments, db_is_qa_mistake: true, qa_accuracy_pct: body.qa_accuracy_pct }) });
-        const qTarget = t.qa_assignee_id ? (await sb(`users?id=eq.${t.qa_assignee_id}`))[0] : (t.qa_lead_id ? (await sb(`users?id=eq.${t.qa_lead_id}`))[0] : (await sb("users?role=eq.qa_team_lead&is_active=eq.true&limit=1"))[0]);
-        if (qTarget) await logHandoff(tid, t.city_id, user, qTarget, t.qa_assignee_id ? "Database Member Returned to QA Member" : "Database Member Returned to QA Lead");
-        return jsonRes(res[0]);
-      }
-
-      m = path.match(/^\/api\/tasks\/(\d+)\/db-confirm$/);
-      if (m && method === "POST") {
-        const tid = Number(m[1]);
-        const body = JSON.parse(init.body || "{}");
-        const patch = { db_updated: true, db_updated_by: user.id, db_updated_at: new Date().toISOString(), handoff_holder: "db_team_lead" };
-        if (body.notes) patch.db_notes = body.notes;
-        const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
-        const dLeadRow = (await sb("users?role=eq.db_team_lead&is_active=eq.true&limit=1"))[0];
-        if (dLeadRow && res[0]) await logHandoff(tid, res[0].city_id, user, dLeadRow, "Database Member to Database Lead");
-        return jsonRes(res[0]);
+        const bucket = rec.storage_bucket || SB_BUCKET;
+        if (!rec.storage_path || rec.storage_path.startsWith("supabase/") || rec.storage_path.startsWith("data:")) {
+          return errRes("Stored file object is unavailable in private Storage. Please re-upload a real ZIP.", 404);
+        }
+        const dlRes = await origFetch(`${SB_URL}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${encodeObjectPath(rec.storage_path)}`, {
+          method: "GET",
+          headers: { apikey: SB_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+        });
+        if (!dlRes.ok) {
+          return errRes(`Failed to download file from private Storage (${dlRes.status})`, dlRes.status === 403 ? 403 : 404);
+        }
+        const bytes = await dlRes.arrayBuffer();
+        const fname = sanitizeFilename(rec.original_folder_name, `task_${tid}_package.zip`);
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            "Content-Disposition": `attachment; filename="${fname.toLowerCase().endsWith(".zip") ? fname : fname + ".zip"}"`,
+            "Content-Type": "application/zip",
+          },
+        });
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/dismiss$/);
       if (m && method === "POST") {
-        const tid = Number(m[1]);
-        await sb("task_dismissals", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ user_id: user.id, task_id: tid }) });
+        await sb("task_dismissals", { method: "POST", headers: { Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ user_id: user.id, task_id: Number(m[1]) }) }, accessToken);
         return jsonRes({ ok: true });
       }
 
       m = path.match(/^\/api\/tasks\/(\d+)\/errors$/);
       if (m && method === "GET") {
-        const tid = Number(m[1]);
-        const [errs, users] = await Promise.all([sb(`task_errors?task_id=eq.${tid}&order=created_at.desc`), sb("users?select=id,name")]);
+        const [errs, users] = await Promise.all([sb(`task_errors?task_id=eq.${Number(m[1])}&order=created_at.desc`, {}, accessToken), sb("users?select=id,name", {}, accessToken)]);
         const umap = Object.fromEntries(users.map((x) => [x.id, x.name]));
         return jsonRes(errs.map((e) => ({ ...e, created_by_name: umap[e.created_by] || "User", resolved_by_name: umap[e.resolved_by] || null })));
       }
       if (m && method === "POST") {
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
         const tid = Number(m[1]);
         const body = JSON.parse(init.body || "{}");
-        const t = (await sb(`update_tasks?id=eq.${tid}`))[0];
-        const res = await sb("task_errors", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: body.target_role || "data_team", comment: body.comment }) });
+        const t = (await sb(`update_tasks?id=eq.${tid}`, {}, accessToken))[0];
+        if (!t) return errRes("Task not found", 404);
+        const res = await sb("task_errors", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: body.target_role || "data_team", comment: body.comment }) }, accessToken);
         return jsonRes(res[0]);
       }
-
       m = path.match(/^\/api\/tasks\/(\d+)\/errors\/(\d+)\/resolve$/);
       if (m && method === "POST") {
-        const eid = Number(m[2]);
-        const res = await sb(`task_errors?id=eq.${eid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ is_resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) });
+        if (!["admin", "team_lead_qa"].includes(user.role)) return errRes("Forbidden", 403);
+        const res = await sb(`task_errors?id=eq.${Number(m[2])}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ is_resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) }, accessToken);
         return jsonRes(res[0]);
       }
 
-      m = path.match(/^\/api\/tasks\/(\d+)\/files\/(\d+)\/download$/);
-      if (m && method === "GET") {
-        const tid = Number(m[1]);
-        const fid = Number(m[2]);
-        const fRows = await sb(`task_files?id=eq.${fid}&select=original_folder_name,storage_path`).catch(() => []);
-        const rec = fRows && fRows[0];
-        if (rec && typeof rec.storage_path === "string" && rec.storage_path.startsWith("data:")) {
-          const b64 = rec.storage_path.split(",")[1] || "";
-          const bin = atob(b64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const fname = rec.original_folder_name || `task_${tid}_package.zip`;
-          return new Response(bytes, {
-            status: 200,
-            headers: { "Content-Disposition": `attachment; filename="${fname.endsWith(".zip") ? fname : fname + ".zip"}"`, "Content-Type": "application/zip" },
-          });
-        }
-        const zip = new window.JSZip();
-        zip.file(`Task_${tid}_README.txt`, `Task #${tid} package export`);
-        const blob = await zip.generateAsync({ type: "blob" });
-        return new Response(blob, {
-          status: 200,
-          headers: { "Content-Disposition": `attachment; filename="task_${tid}_package.zip"`, "Content-Type": "application/zip" },
-        });
-      }
-
-      // 4. Dashboard Stats & Progress CSV
+      // Dashboard stats & CSV export (Admin only)
       if (path === "/api/dashboard/stats" && method === "GET") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
         const [allTasks, cities, users, syncLogs] = await Promise.all([
-          sb("update_tasks?select=*"),
-          sb("cities?select=*"),
-          sb("users?is_active=eq.true&select=id,name,role"),
-          sb("google_sheet_sync_runs?select=*&order=synced_at.desc&limit=1"),
+          sb("update_tasks?select=*", {}, accessToken),
+          sb("cities?select=*", {}, accessToken),
+          sb("users?is_active=eq.true&select=id,name,role", {}, accessToken),
+          sb("google_sheet_sync_runs?select=*&order=synced_at.desc&limit=1", {}, accessToken),
         ]);
         const cityMap = Object.fromEntries(cities.map((c) => [c.city_id, c]));
         const targetMonth = monthFilterBounds(u.searchParams.get("period"), u.searchParams.get("reporting_month"));
@@ -775,12 +937,11 @@
         const tasks = allTasks.filter((t) => {
           const c = cityMap[t.city_id] || {};
           if (targetMonth && t.reporting_month !== targetMonth) return false;
-          if (state && String(c.state || "").toUpperCase() !== state) return false;
+          if (state && toStateCode(c.state) !== state) return false;
           if (dbUpd === "true" && !t.db_updated) return false;
           if (dbUpd === "false" && t.db_updated) return false;
           return true;
         });
-
         const kpis = {
           total_tasks: tasks.length,
           distinct_cities: new Set(tasks.map((t) => t.city_id)).size,
@@ -800,149 +961,106 @@
           stage_qa_completed_pending_db: tasks.filter((t) => t.status === "qa_completed" && !t.db_updated).length,
           stage_db_updated: tasks.filter((t) => t.db_updated).length,
         };
-
         const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null);
-        const data_team_workload = users.filter((x) => x.role === "data_team").map((w) => {
-          const wt = tasks.filter((t) => t.data_assignee_id === w.id);
-          const accs = wt.map((t) => t.data_accuracy_pct).filter((v) => v !== null && v !== undefined).map(Number);
-          return {
-            name: w.name,
-            total_assigned: wt.length,
-            in_process: wt.filter((t) => t.status === "in_process" && !t.is_on_hold).length,
-            at_hold: wt.filter((t) => t.is_on_hold).length,
-            submitted_for_qa: wt.filter((t) => t.status === "ready_for_qa").length,
-            completed: wt.filter((t) => t.status === "qa_completed").length,
-            sum_city_zones: wt.reduce((s, t) => s + Number(t.city_zones || 0), 0),
-            sum_applied_zones: wt.reduce((s, t) => s + Number(t.applied_zones || 0), 0),
-            sum_zones_covered: wt.reduce((s, t) => s + Number(t.city_zones || 0) + Number(t.applied_zones || 0), 0),
-            avg_accuracy_pct: avg(accs),
-          };
-        });
-        const qa_team_workload = users.filter((x) => x.role === "team_lead_qa").map((w) => {
-          const wt = tasks.filter((t) => t.qa_assignee_id === w.id);
-          const accs = wt.map((t) => t.qa_accuracy_pct).filter((v) => v !== null && v !== undefined).map(Number);
-          return {
-            name: w.name,
-            assigned_for_qa: wt.filter((t) => t.status === "ready_for_qa").length,
-            qa_completed: wt.filter((t) => t.status === "qa_completed").length,
-            sum_city_zones: wt.reduce((s, t) => s + Number(t.city_zones || 0), 0),
-            sum_applied_zones: wt.reduce((s, t) => s + Number(t.applied_zones || 0), 0),
-            sum_zones_covered: wt.reduce((s, t) => s + Number(t.city_zones || 0) + Number(t.applied_zones || 0), 0),
-            avg_accuracy_pct: avg(accs),
-          };
-        });
-        const db_team_workload = users.filter((x) => x.role === "db_team").map((w) => ({
-          name: w.name,
-          packages_downloaded: tasks.filter((t) => t.db_downloaded_by === w.id).length,
-          db_confirmed: tasks.filter((t) => t.db_updated_by === w.id && t.db_updated).length,
-        }));
-
-        const pie_stats = {
-          monthly_required: tasks.filter((t) => t.status === "monthly_required").length,
-          shp_received: tasks.filter((t) => t.status === "shp_received").length,
-          assigned: tasks.filter((t) => t.status === "assigned" && !t.is_on_hold).length,
-          in_process: tasks.filter((t) => t.status === "in_process" && !t.is_on_hold).length,
-          at_hold: tasks.filter((t) => t.is_on_hold).length,
-          ready_for_qa: tasks.filter((t) => t.status === "ready_for_qa").length,
-          qa_completed: tasks.filter((t) => t.status === "qa_completed" && !t.db_updated).length,
-          db_updated: tasks.filter((t) => t.db_updated).length,
-        };
-
         return jsonRes({
           master_cities_count: cities.length,
-          available_months: [...new Set(allTasks.map((t) => t.reporting_month))].sort().reverse(),
-          last_sheet_sync: syncLogs[0] || null,
           kpis,
-          data_team_workload,
-          qa_team_workload,
-          db_team_workload,
-          pie_stats,
+          data_team_workload: users.filter((x) => x.role === "data_team").map((w) => {
+            const wt = tasks.filter((t) => t.data_assignee_id === w.id);
+            const accs = wt.map((t) => t.data_accuracy_pct).filter((v) => v !== null && v !== undefined).map(Number);
+            return { user_id: w.id, name: w.name, total_assigned: wt.length, in_process: wt.filter((t) => ["assigned", "in_process"].includes(t.status) && !t.is_on_hold).length, at_hold: wt.filter((t) => t.is_on_hold).length, submitted_for_qa: wt.filter((t) => t.status === "ready_for_qa").length, completed: wt.filter((t) => t.status === "qa_completed").length, avg_accuracy_pct: avg(accs), data_mistakes: 0 };
+          }),
+          qa_team_workload: users.filter((x) => x.role === "team_lead_qa").map((w) => {
+            const wt = tasks.filter((t) => t.qa_assignee_id === w.id);
+            const accs = wt.map((t) => t.qa_accuracy_pct).filter((v) => v !== null && v !== undefined).map(Number);
+            return { user_id: w.id, name: w.name, assigned_for_qa: wt.filter((t) => t.status === "ready_for_qa").length, qa_completed: wt.filter((t) => t.status === "qa_completed").length, qa_returned: 0, qa_mistakes: 0, avg_accuracy_pct: avg(accs) };
+          }),
+          db_team_workload: users.filter((x) => x.role === "db_team").map((w) => {
+            const wt = tasks.filter((t) => t.db_updated_by === w.id || t.db_downloaded_by === w.id);
+            return { user_id: w.id, name: w.name, packages_downloaded: wt.filter((t) => t.db_downloaded_by === w.id).length, db_confirmed: wt.filter((t) => t.db_updated && t.db_updated_by === w.id).length, qa_mistakes_flagged: wt.filter((t) => t.db_is_qa_mistake).length };
+          }),
+          available_months: [...new Set(allTasks.map((t) => t.reporting_month))].sort().reverse(),
+          last_sheet_sync: syncLogs && syncLogs[0] ? syncLogs[0] : null,
         });
       }
 
       if (path === "/api/dashboard/monthly-progress/download" && method === "GET") {
-        const [tasks, users] = await Promise.all([sb("update_tasks?select=*"), sb("users?is_active=eq.true&select=id,name,role")]);
-        const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-        const avg = (arr) => (arr.length ? (Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10) + "%" : "N/A");
-        const headers = ["Role", "Employee / Team Lead", "Tasks Done (QA Completed)", "Unique Cities Done", "Sum of City Zones", "Sum of Applied Zones", "Total Zones Covered", "Mistakes / Comments", "Accuracy (%)"];
-        const rows = [];
-        for (const uRow of users.filter((x) => x.role === "data_team" || x.role === "team_lead_qa")) {
-          const wt = tasks.filter((t) => (uRow.role === "data_team" ? t.data_assignee_id === uRow.id : t.qa_assignee_id === uRow.id));
-          const done = wt.filter((t) => t.status === "qa_completed");
-          const cz = wt.reduce((s, t) => s + Number(t.city_zones || 0), 0);
-          const az = wt.reduce((s, t) => s + Number(t.applied_zones || 0), 0);
-          const accs = wt.map((t) => (uRow.role === "data_team" ? t.data_accuracy_pct : t.qa_accuracy_pct)).filter((v) => v != null).map(Number);
-          const comments = wt.map((t) => (uRow.role === "data_team" ? t.qa_mistakes_notes : t.db_notes)).filter(Boolean).join(" | ");
-          rows.push([uRow.role === "data_team" ? "Data Team" : "Team Lead / QA", uRow.name, done.length, new Set(done.map((t) => t.city_id)).size, cz, az, cz + az, comments || "None", avg(accs)]);
-        }
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        const [allTasks, users] = await Promise.all([sb("update_tasks?select=*", {}, accessToken), sb("users?is_active=eq.true&select=id,name,email,role", {}, accessToken)]);
+        const headers = ["Role", "Name", "Email", "Total Assigned", "Done"];
+        const rows = users.filter((x) => ["data_team", "team_lead_qa"].includes(x.role)).map((w) => {
+          const wt = allTasks.filter((t) => (w.role === "data_team" ? t.data_assignee_id : t.qa_assignee_id) === w.id);
+          return [w.role, w.name, w.email, wt.length, wt.filter((t) => t.status === "qa_completed").length];
+        });
+        const esc = (v) => `"${csvSafe(v).replace(/"/g, '""')}"`;
         const csv = "\uFEFF" + [headers, ...rows].map((r) => r.map(esc).join(",")).join("\r\n");
         return new Response(csv, { status: 200, headers: { "Content-Type": "text/csv;charset=utf-8;" } });
       }
 
       if (path === "/api/dashboard/exceptions" && method === "GET") {
-        return jsonRes(await sb("exceptions_log?resolved=eq.false&order=created_at.desc"));
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        return jsonRes(await sb("exceptions_log?resolved=eq.false&order=created_at.desc", {}, accessToken));
       }
       m = path.match(/^\/api\/dashboard\/exceptions\/(\d+)\/resolve$/);
       if (m && method === "POST") {
-        await sb(`exceptions_log?id=eq.${m[1]}`, { method: "PATCH", body: JSON.stringify({ resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) });
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        await sb(`exceptions_log?id=eq.${Number(m[1])}`, { method: "PATCH", body: JSON.stringify({ resolved: true, resolved_by: user.id, resolved_at: new Date().toISOString() }) }, accessToken);
         return jsonRes({ ok: true });
       }
+
       if (path === "/api/dashboard/sheets/settings") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
         if (method === "GET") {
-          const rows = await sb("app_settings?select=*");
+          const rows = await sb("app_settings?select=*", {}, accessToken);
           const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
           return jsonRes({ google_sheet_id: map.google_sheet_id || "", google_sheet_tab: map.google_sheet_tab || "Sheet1", google_sheet_sync_interval_minutes: Number(map.google_sheet_sync_interval_minutes || 30) });
         }
-        if (method === "PUT") {
-          return jsonRes({ ok: true });
-        }
+        return errRes("Google Sheets settings require the FastAPI backend with a Service Account JSON key.", 501);
       }
       if (path === "/api/dashboard/sheets/sync-now" && method === "POST") {
-        return jsonRes({ status: "success", cities_checked: 0, dates_updated: 0, errors_count: 0 });
+        if (user.role !== "admin") return errRes("Forbidden", 403);
+        return errRes("Google Sheets sync requires the FastAPI backend with a Service Account JSON key.", 501);
       }
 
+      // Monthly CSV import (duplicate-safe)
       if (path === "/api/imports/monthly-csv" && method === "POST") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
         const fd = init.body;
-        const month = fd.get("reporting_month");
+        const month = String(fd.get("reporting_month") || "").trim();
+        if (!MONTH_RE.test(month)) return errRes("reporting_month must be a valid YYYY-MM value", 400);
         const parsed = parseCsv(await fd.get("file").text());
-        const imp = (await sb("monthly_imports", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ reporting_month: month, source_filename: fd.get("file").name, uploaded_by: user.id, total_rows: parsed.length }) }))[0];
-        let created = 0;
+        const [cities, existingTasks] = await Promise.all([
+          sb("cities?select=city_id", {}, accessToken),
+          sb(`update_tasks?reporting_month=eq.${encodeURIComponent(month)}&select=city_id`, {}, accessToken),
+        ]);
+        const validCities = new Set(cities.map((c) => String(c.city_id)));
+        const existingSet = new Set(existingTasks.map((t) => String(t.city_id)));
+        const imp = (await sb("monthly_imports", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ reporting_month: month, source_filename: fd.get("file").name, uploaded_by: user.id, total_rows: parsed.length }) }, accessToken))[0];
+        let created = 0, skipped = 0, flagged = 0;
         for (const r of parsed) {
-          const cid = r["city id"] || r["city_id"] || r["cityid"] || r["id"] || "";
-          if (!cid) continue;
-          await sb("update_tasks", { method: "POST", body: JSON.stringify({ city_id: cid, import_id: imp.id, reporting_month: month, status: "monthly_required" }) });
+          const cid = String(r["city id"] || r["city_id"] || r["cityid"] || r["id"] || "").trim();
+          if (!cid) { flagged++; continue; }
+          if (!validCities.has(cid)) {
+            flagged++;
+            await sb("exceptions_log", { method: "POST", body: JSON.stringify({ source_type: "monthly_csv", reference_id: String(imp.id), raw_identifier: cid, error_reason: "city_id_not_in_master" }) }, accessToken);
+            continue;
+          }
+          if (existingSet.has(cid)) { skipped++; continue; }
+          await sb("update_tasks", { method: "POST", body: JSON.stringify({ city_id: cid, import_id: imp.id, reporting_month: month, status: "monthly_required", handoff_holder: "admin" }) }, accessToken);
+          existingSet.add(cid);
           created++;
         }
-        return jsonRes({ valid_tasks_created: created, flagged_count: 0 });
+        return jsonRes({ tasks_created: created, valid_tasks_created: created, skipped_duplicates: skipped, flagged_count: flagged });
       }
 
+      // Original SHP ZIP package upload — validates & stores REAL ZIP bytes in private Supabase Storage!
       if (path === "/api/imports/shp-package" && method === "POST") {
+        if (user.role !== "admin") return errRes("Forbidden", 403);
         const fd = init.body;
         const zipBlob = fd.get("file");
-        if (!zipBlob) return errRes("Select a SHP ZIP or folder", 400);
-        const buf = await zipBlob.arrayBuffer();
-        const view = new DataView(buf);
-        const dec = new TextDecoder("utf-8");
-        const entryPaths = [];
-        let eocd = -1;
-        for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
-          if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-        }
-        if (eocd !== -1) {
-          const total = view.getUint16(eocd + 10, true);
-          let off = view.getUint32(eocd + 16, true);
-          for (let i = 0; i < total && off + 46 <= buf.byteLength; i++) {
-            if (view.getUint32(off, true) !== 0x02014b50) break;
-            const nLen = view.getUint16(off + 28, true);
-            const eLen = view.getUint16(off + 30, true);
-            const cLen = view.getUint16(off + 32, true);
-            const nm = dec.decode(new Uint8Array(buf, off + 46, nLen)).replace(/\\/g, "/");
-            if (!nm.endsWith("/")) entryPaths.push(nm);
-            off += 46 + nLen + eLen + cLen;
-          }
-        }
+        const validated = await validateZipBlob(zipBlob);
         const byFolder = {};
-        for (const entryPath of entryPaths) {
+        for (const entryPath of validated.manifest) {
           const parts = entryPath.split("/").filter(Boolean);
           const lowerParts = parts.map((p) => p.toLowerCase());
           const cityIdx = parts.findIndex((p) => /^[a-z]{2}_[a-z0-9_]+$/i.test(p));
@@ -953,46 +1071,51 @@
           if (lowerParts.some((p) => p.includes("geom"))) byFolder[folderKey].hasGeom = true;
           if (lowerParts.some((p) => p.includes("zone"))) byFolder[folderKey].hasZones = true;
         }
-        if (!Object.keys(byFolder).length && entryPaths.some((p) => p.toLowerCase().endsWith(".rar"))) {
+        if (!Object.keys(byFolder).length && validated.manifest.some((p) => p.toLowerCase().endsWith(".rar"))) {
           return errRes("This ZIP contains a .rar archive inside it. Extract the .rar first, then zip the extracted folders.", 400);
         }
+
         const [cities, tasks] = await Promise.all([
-          sb("cities?select=city_id,city_name,state"),
-          sb("update_tasks?select=id,city_id,status,db_updated,change_type&order=id.desc"),
+          sb("cities?select=city_id,city_name,state", {}, accessToken),
+          sb("update_tasks?select=id,city_id,status,db_updated,change_type&order=id.desc", {}, accessToken),
         ]);
         const matched = [], flagged = [];
         const logExc = async (folderKey, reason, refId = null) => {
           flagged.push(folderKey);
-          await sb("exceptions_log", {
-            method: "POST",
-            body: JSON.stringify({ source_type: "shp_folder_scan", reference_id: refId, raw_identifier: folderKey, error_reason: reason }),
-          }).catch(() => {});
+          await sb("exceptions_log", { method: "POST", body: JSON.stringify({ source_type: "shp_folder_scan", reference_id: refId, raw_identifier: folderKey, error_reason: reason }) }, accessToken);
         };
         for (const [folderKey, info] of Object.entries(byFolder)) {
           if (!info.hasShp) { await logExc(folderKey, "missing_shp_file"); continue; }
           const segs = folderKey.split("_");
           const st = segs[0].toUpperCase();
-          const normName = (v) => String(v || "").toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
           const cname = normName(segs.slice(1).join(" "));
           const matchingCities = cities.filter((c) => toStateCode(c.state) === st && normName(c.city_name) === cname);
           if (!matchingCities.length) { await logExc(folderKey, "unmatched_city_folder"); continue; }
           const openTask = tasks.find((t) => matchingCities.some((c) => c.city_id === t.city_id) && !t.db_updated);
           if (!openTask) { await logExc(folderKey, "no_open_task_for_city", matchingCities[0].city_id); continue; }
+
+          const saved = await saveRealTaskZip({
+            taskId: openTask.id,
+            stageType: "original_shp",
+            originalName: zipBlob?.name || `${folderKey}.zip`,
+            zipBlob,
+            uploadedBy: user.id,
+            accessToken,
+          });
           const changeType = info.hasGeom && info.hasZones ? "Geom & Zones" : info.hasGeom ? "Geom" : info.hasZones ? "Zones" : openTask.change_type;
           const patch = { shp_received_at: new Date().toISOString() };
           if (openTask.status === "monthly_required") patch.status = "shp_received";
           if (changeType) patch.change_type = changeType;
-          await sb(`update_tasks?id=eq.${openTask.id}`, { method: "PATCH", body: JSON.stringify(patch) });
-          await sb(`task_files?task_id=eq.${openTask.id}&stage_type=eq.original_shp`, { method: "PATCH", body: JSON.stringify({ is_latest: false }) }).catch(() => {});
-          await sb("task_files", { method: "POST", body: JSON.stringify({ task_id: openTask.id, stage_type: "original_shp", version_no: 1, original_folder_name: folderKey, storage_path: `supabase/task_${openTask.id}/${folderKey}`, file_size_bytes: 0, is_latest: true, uploaded_by: user.id }) }).catch(() => {});
-          matched.push({ folder: folderKey, task_id: openTask.id, change_type: changeType || null });
+          await sb(`update_tasks?id=eq.${openTask.id}`, { method: "PATCH", body: JSON.stringify(patch) }, accessToken);
+          matched.push({ folder: folderKey, task_id: openTask.id, file_id: saved.id, sha256: saved.sha256_hash, change_type: changeType || null });
         }
         return jsonRes({ matched, flagged, skipped_duplicates: [] });
       }
 
-      return jsonRes({ ok: true });
+      // Unknown API routes must return 404 — never fake { ok: true }
+      return errRes(`API endpoint not found: ${method} ${path}`, 404);
     } catch (e) {
-      return errRes(e.message || "Request failed", 500);
+      return errRes(e.message || "Request failed", e.status || 500);
     }
   };
 })();

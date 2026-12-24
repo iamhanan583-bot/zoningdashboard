@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -26,13 +27,27 @@ st.markdown(
 )
 
 
-def _secret(key: str) -> str:
+def _secret(key: str, default: str = "") -> str:
     try:
         if key in st.secrets:
             return str(st.secrets[key]).strip()
     except Exception:
         pass
-    return os.getenv(key, "").strip()
+    return os.getenv(key, default).strip()
+
+
+def _is_privileged_supabase_key(key: str) -> bool:
+    if key.startswith("sb_secret_"):
+        return True
+    parts = key.split(".")
+    if len(parts) == 3:
+        try:
+            pad = "=" * (-len(parts[1]) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(parts[1] + pad).decode("utf-8"))
+            return payload.get("role") == "service_role"
+        except Exception:
+            return False
+    return False
 
 
 SUPABASE_URL = _secret("SUPABASE_URL").rstrip("/")
@@ -44,10 +59,22 @@ if not SUPABASE_URL:
     if m:
         SUPABASE_URL = f"https://{m.group(1)}.supabase.co"
 
-SUPABASE_KEY = _secret("SUPABASE_KEY")
+SUPABASE_ANON_KEY = _secret("SUPABASE_ANON_KEY") or _secret("SUPABASE_KEY")
+SUPABASE_STORAGE_BUCKET = _secret("SUPABASE_STORAGE_BUCKET", "zoning-task-files")
+try:
+    MAX_UPLOAD_MB = max(1, int(_secret("MAX_UPLOAD_MB", "50")))
+except ValueError:
+    MAX_UPLOAD_MB = 50
 
-if not SUPABASE_URL or not SUPABASE_KEY:
-    st.error("Missing SUPABASE_URL or SUPABASE_KEY in Streamlit Secrets.")
+if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+    st.error("Missing SUPABASE_URL or SUPABASE_ANON_KEY in Streamlit Secrets.")
+    st.stop()
+
+if _is_privileged_supabase_key(SUPABASE_ANON_KEY):
+    st.error(
+        "Security block: a Supabase service_role/secret key must NEVER be exposed to the browser. "
+        "Set SUPABASE_ANON_KEY to your publishable/anon key only and rotate the leaked secret key."
+    )
     st.stop()
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -57,9 +84,18 @@ vendor_js = (BASE_DIR / "frontend" / "vendor-offline.js").read_text(encoding="ut
 shim_js = (BASE_DIR / "streamlit_shim.js").read_text(encoding="utf-8")
 app_js = (BASE_DIR / "frontend" / "app.js").read_text(encoding="utf-8")
 
-cfg_script = f"<script>window.__SB_CFG__ = {json.dumps({'url': SUPABASE_URL, 'key': SUPABASE_KEY})};</script>"
+cfg = {
+    "url": SUPABASE_URL,
+    "anonKey": SUPABASE_ANON_KEY,
+    "bucket": SUPABASE_STORAGE_BUCKET,
+    "maxUploadMb": MAX_UPLOAD_MB,
+}
+cfg_script = f"<script>window.__SB_CFG__ = {json.dumps(cfg)};</script>"
 html_text = html_text.replace('<link rel="stylesheet" href="/static/styles.css" />', f"<style>{css_text}</style>")
-html_text = html_text.replace('<script src="/static/vendor-offline.js"></script>', f"<script>{vendor_js}</script>\n{cfg_script}\n<script>{shim_js}</script>")
+html_text = html_text.replace(
+    '<script src="/static/vendor-offline.js"></script>',
+    f"<script>{vendor_js}</script>\n{cfg_script}\n<script>{shim_js}</script>",
+)
 html_text = html_text.replace('<script src="/static/app.js"></script>', f"<script>{app_js}</script>")
 
 components.html(html_text, height=900, scrolling=True)

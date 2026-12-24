@@ -1,3 +1,5 @@
+﻿import os
+import pytest
 """Unit tests for core Zoning Data Workflow Dashboard utilities and API health."""
 
 import io
@@ -5,6 +7,8 @@ import zipfile
 from fastapi.testclient import TestClient
 
 from app.main import app
+
+pytestmark = pytest.mark.skipif(os.getenv('RUN_LIVE_DB_TESTS') != '1', reason='Live DB tests require RUN_LIVE_DB_TESTS=1 and TEST_*_PASSWORD env vars')
 from app.security import create_access_token, hash_password, verify_password
 from app.services.file_service import has_shp_components, inspect_zip_bytes, parse_state_city
 
@@ -52,10 +56,10 @@ def test_role_download_permissions():
         assert r.status_code == 200, r.text
         return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    h_admin = login("admin@zoning.local", "Admin@123", "admin")
-    h_akhan = login("akhan@zoning.local", "Data@123", "data_team")
-    h_qa = login("tahmed@zoning.local", "Qa@12345", "team_lead_qa")
-    h_db = login("dbteam@zoning.local", "Db@12345", "db_team")
+    h_admin = login("admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"], "admin")
+    h_akhan = login("akhan@zoning.local", os.environ["TEST_DATA_PASSWORD"], "data_team")
+    h_qa = login("tahmed@zoning.local", os.environ["TEST_QA_PASSWORD"], "team_lead_qa")
+    h_db = login("dbteam@zoning.local", os.environ["TEST_DB_PASSWORD"], "db_team")
 
     admin_tasks = client.get("/api/tasks", headers=h_admin).json()
     akhan_tasks = client.get("/api/tasks", headers=h_akhan).json()
@@ -79,7 +83,7 @@ def test_role_download_permissions():
     # 3. QA Lead downloads assigned QA submission (200) and is blocked from original_shp (403)
     qa_sub = next((t for t in qa_tasks if t["submission_file_id"]), None)
     if qa_sub is None:
-        h_qa = login("qa3@zoning.local", "Qa3@12345", "team_lead_qa")
+        h_qa = login("qa3@zoning.local", os.environ["TEST_QA_PASSWORD"], "team_lead_qa")
         qa_tasks = client.get("/api/tasks", headers=h_qa).json()
         qa_sub = next(t for t in qa_tasks if t["submission_file_id"])
     assert client.get(f"/api/tasks/{qa_sub['id']}/files/{qa_sub['submission_file_id']}/download", headers=h_qa).status_code == 200
@@ -108,13 +112,13 @@ def test_three_lead_handoff_flow_and_history():
         assert r.status_code == 200, r.text
         return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    h_admin = login("admin@zoning.local", "Admin@123", "admin")
-    h_dlead = login("datalead@zoning.local", "DataLead@123", "data_team_lead")
-    h_dmem = login("data5@zoning.local", "Data5@123", "data_team")
-    h_qlead = login("qalead@zoning.local", "QaLead@123", "qa_team_lead")
-    h_qmem = login("qa5@zoning.local", "Qa5@12345", "team_lead_qa")
-    h_blead = login("dblead@zoning.local", "DbLead@123", "db_team_lead")
-    h_bmem = login("dbteam@zoning.local", "Db@12345", "db_team")
+    h_admin = login("admin@zoning.local", os.environ["TEST_ADMIN_PASSWORD"], "admin")
+    h_dlead = login("datalead@zoning.local", os.environ["TEST_DATA_LEAD_PASSWORD"], "data_team_lead")
+    h_dmem = login("data5@zoning.local", os.environ["TEST_DATA_PASSWORD"], "data_team")
+    h_qlead = login("qalead@zoning.local", os.environ["TEST_QA_LEAD_PASSWORD"], "qa_team_lead")
+    h_qmem = login("qa5@zoning.local", os.environ["TEST_QA_PASSWORD"], "team_lead_qa")
+    h_blead = login("dblead@zoning.local", os.environ["TEST_DB_LEAD_PASSWORD"], "db_team_lead")
+    h_bmem = login("dbteam@zoning.local", os.environ["TEST_DB_PASSWORD"], "db_team")
 
     dlead_id = client.get("/api/auth/me", headers=h_dlead).json()["id"]
     dmem_id = client.get("/api/auth/me", headers=h_dmem).json()["id"]

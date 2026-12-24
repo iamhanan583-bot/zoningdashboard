@@ -24,7 +24,7 @@ from ..schemas import (
     TaskErrorCreateRequest,
 )
 from ..security import get_current_user, require_roles
-from ..services.file_service import match_city_from_state_city, parse_state_city, save_task_zip
+from ..services.file_service import match_city_from_state_city, parse_state_city, sanitize_filename, save_task_zip
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
@@ -71,9 +71,12 @@ def list_assignees(
         ORDER BY name
         """
     ).fetchall()
-    all_rows = [dict(r) for r in rows]
-    uid = user["id"]
     role = user["role"]
+    all_rows = [
+        dict(r) if role == "admin" else {"id": r["id"], "name": r["name"], "role": r["role"], "lead_id": r["lead_id"]}
+        for r in rows
+    ]
+    uid = user["id"]
     return {
         "data_team_lead": [r for r in all_rows if r["role"] == "data_team_lead"],
         "qa_team_lead": [r for r in all_rows if r["role"] == "qa_team_lead"],
@@ -246,6 +249,21 @@ def get_task_history(
     user: dict = Depends(get_current_user),
     conn: psycopg.Connection = Depends(get_db),
 ):
+    task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    role = user["role"]
+    uid = user["id"]
+    allowed = role == "admin" or (
+        (role == "data_team_lead" and task["data_lead_id"] == uid)
+        or (role == "data_team" and task["data_assignee_id"] == uid)
+        or (role == "qa_team_lead" and task["qa_lead_id"] == uid)
+        or (role == "team_lead_qa" and task["qa_assignee_id"] == uid)
+        or (role == "db_team_lead" and task["db_lead_id"] == uid)
+        or (role == "db_team" and task["db_assignee_id"] == uid)
+    )
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Access denied: task not in your scope")
     rows = conn.execute(
         """
         SELECT te.*, u.name AS actor_name, u.role AS actor_role
@@ -269,6 +287,8 @@ def assign_data_lead(
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_updated"]:
+        raise HTTPException(status_code=400, detail="Completed (DB Updated) tasks cannot be reassigned")
     lead = conn.execute(
         "SELECT id, name, role FROM users WHERE id = %s AND is_active = TRUE",
         (payload.lead_id,),
@@ -637,6 +657,12 @@ def data_lead_send_to_admin(
         raise HTTPException(status_code=404, detail="Task not found")
     if task["data_lead_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Task does not belong to your Data team")
+    sub_file = conn.execute(
+        "SELECT id FROM task_files WHERE task_id = %s AND stage_type = 'data_team_submission' AND is_latest = TRUE LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if not sub_file:
+        raise HTTPException(status_code=400, detail="Cannot send to Admin: no real Data Team submission ZIP is stored for this task")
     updated = conn.execute(
         """
         UPDATE update_tasks
@@ -665,6 +691,8 @@ def assign_qa_lead(
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_updated"]:
+        raise HTTPException(status_code=400, detail="Completed (DB Updated) tasks cannot be reassigned")
     lead = conn.execute(
         "SELECT id, name, role FROM users WHERE id = %s AND is_active = TRUE",
         (payload.lead_id,),
@@ -816,6 +844,10 @@ async def qa_approve_and_upload(
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_updated"]:
+        raise HTTPException(status_code=400, detail="Completed (DB Updated) tasks cannot be approved again")
+    if task["status"] != "ready_for_qa":
+        raise HTTPException(status_code=400, detail="Only Ready for QA tasks can be QA-approved")
     if user["role"] == "team_lead_qa" and task["qa_assignee_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Task is not assigned to you for QA")
 
@@ -908,6 +940,12 @@ def qa_lead_send_to_admin(
         raise HTTPException(status_code=404, detail="Task not found")
     if task["qa_lead_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Task does not belong to your QA team")
+    qa_file = conn.execute(
+        "SELECT id FROM task_files WHERE task_id = %s AND stage_type = 'qa_approved' AND is_latest = TRUE LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    if not qa_file or not task["qa_completed_at"]:
+        raise HTTPException(status_code=400, detail="Cannot send to Admin: QA approval and a real QA-approved ZIP are required")
     updated = conn.execute(
         """
         UPDATE update_tasks
@@ -937,6 +975,10 @@ def qa_return_for_correction(
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_updated"]:
+        raise HTTPException(status_code=400, detail="Completed (DB Updated) tasks cannot be returned")
+    if task["status"] != "ready_for_qa":
+        raise HTTPException(status_code=400, detail="Only Ready for QA tasks can be returned for correction")
     if user["role"] == "team_lead_qa" and task["qa_assignee_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Task is not assigned to you for QA")
 
@@ -1206,6 +1248,8 @@ def assign_db_lead(
     task = conn.execute("SELECT * FROM update_tasks WHERE id = %s", (task_id,)).fetchone()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if task["db_updated"]:
+        raise HTTPException(status_code=400, detail="Completed (DB Updated) tasks cannot be reassigned")
     lead = conn.execute(
         "SELECT id, name, role FROM users WHERE id = %s AND is_active = TRUE",
         (payload.lead_id,),
@@ -1351,7 +1395,8 @@ def download_task_file(
 ):
     file_row = conn.execute(
         """
-        SELECT tf.*, t.city_id, t.data_assignee_id, t.qa_assignee_id, t.status AS task_status
+        SELECT tf.*, t.city_id, t.data_lead_id, t.data_assignee_id, t.qa_lead_id, t.qa_assignee_id,
+               t.db_lead_id, t.db_assignee_id, t.status AS task_status
         FROM task_files tf
         JOIN update_tasks t ON t.id = tf.task_id
         WHERE tf.id = %s AND tf.task_id = %s
@@ -1362,12 +1407,18 @@ def download_task_file(
         raise HTTPException(status_code=404, detail="File record not found")
 
     if user["role"] == "data_team_lead":
+        if file_row["data_lead_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Access denied: task not in your Data Team Lead queue")
         if file_row["stage_type"] not in ("original_shp", "data_team_submission"):
             raise HTTPException(status_code=403, detail="Access denied: Data Team Lead can only download Original SHP or Data submissions")
     if user["role"] == "qa_team_lead":
+        if file_row["qa_lead_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Access denied: task not in your QA Team Lead queue")
         if file_row["stage_type"] not in ("data_team_submission", "qa_approved"):
             raise HTTPException(status_code=403, detail="Access denied: QA Team Lead can only download Data submissions or QA-approved files")
     if user["role"] == "db_team_lead":
+        if file_row["db_lead_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Access denied: task not in your Database Team Lead queue")
         if file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved":
             raise HTTPException(status_code=403, detail="Access denied: Database Team Lead can only download QA-approved packages")
     if user["role"] == "data_team":
@@ -1386,11 +1437,14 @@ def download_task_file(
                 status_code=403,
                 detail="Access denied: Team Lead / QA can only download Data Team updated submissions",
             )
-    if user["role"] == "db_team" and (file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved"):
-        raise HTTPException(status_code=403, detail="Access denied: Database Team can only download QA-approved packages")
+    if user["role"] == "db_team":
+        if file_row["db_assignee_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Access denied: DB task not assigned to you")
+        if file_row["task_status"] != "qa_completed" or file_row["stage_type"] != "qa_approved":
+            raise HTTPException(status_code=403, detail="Access denied: Database Team can only download QA-approved packages")
 
-    abs_path = settings.storage_dir / file_row["storage_path"]
-    if not abs_path.exists():
+    abs_path = (settings.storage_dir / file_row["storage_path"]).resolve()
+    if settings.storage_dir.resolve() not in abs_path.parents or not abs_path.exists():
         raise HTTPException(status_code=404, detail="Stored ZIP file missing on disk")
 
     if user["role"] == "db_team" and file_row["stage_type"] == "qa_approved":
@@ -1413,7 +1467,7 @@ def download_task_file(
         metadata={"file_id": file_id, "stage_type": file_row["stage_type"], "version": file_row["version_no"]},
     )
 
-    download_name = (
+    download_name = sanitize_filename(
         f"{file_row['original_folder_name']}_city{file_row['city_id']}_task{task_id}"
         f"_{file_row['stage_type']}_v{file_row['version_no']}.zip"
     )

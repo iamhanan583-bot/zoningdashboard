@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role VARCHAR(32) NOT NULL CHECK (role IN ('admin', 'data_team_lead', 'data_team', 'qa_team_lead', 'team_lead_qa', 'db_team_lead', 'db_team')),
     lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    auth_user_id UUID UNIQUE,
+    token_version INTEGER NOT NULL DEFAULT 0,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -101,6 +103,7 @@ CREATE TABLE IF NOT EXISTS task_files (
     stage_type VARCHAR(32) NOT NULL CHECK (stage_type IN ('original_shp', 'data_team_submission', 'qa_approved')),
     version_no INTEGER NOT NULL DEFAULT 1,
     original_folder_name VARCHAR(255) NOT NULL,
+    storage_bucket VARCHAR(128) NOT NULL DEFAULT 'zoning-task-files',
     storage_path TEXT NOT NULL,
     file_size_bytes BIGINT NOT NULL DEFAULT 0,
     sha256_hash VARCHAR(64),
@@ -201,6 +204,8 @@ INSERT INTO app_settings (key, value) VALUES
 ON CONFLICT (key) DO NOTHING;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_user_id UUID UNIQUE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'data_team_lead', 'data_team', 'qa_team_lead', 'team_lead_qa', 'db_team_lead', 'db_team'));
 
@@ -209,3 +214,4 @@ ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS qa_lead_id INTEGER REFERENCES 
 ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS db_lead_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS db_assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE update_tasks ADD COLUMN IF NOT EXISTS handoff_holder VARCHAR(32) NOT NULL DEFAULT 'admin';
+ALTER TABLE task_files ADD COLUMN IF NOT EXISTS storage_bucket VARCHAR(128) NOT NULL DEFAULT 'zoning-task-files';

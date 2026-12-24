@@ -1,54 +1,76 @@
-"""Initialize database schema and seed 1 Admin, 5 Data Team, 5 QA Lead, and 3 Database Team accounts."""
+"""Initialize database schema and seed initial role accounts without hardcoded passwords.
 
+Usage:
+  Set SEED_DEFAULT_PASSWORD (or per-role variables like SEED_ADMIN_PASSWORD) before running.
+  If unset, a strong random password is generated per account and printed once for local setup.
+  Passwords must satisfy the application's password policy (default: min 12 chars).
+"""
+
+import os
+import secrets
 from pathlib import Path
 from app.db import get_conn
-from app.security import hash_password
+from app.security import hash_password, validate_password_policy
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "database" / "schema.sql"
 
 DEFAULT_USERS = [
-    # 1 Administrator
-    ("System Admin", "admin@zoning.local", "Admin@123", "admin"),
+    # (name, email, role, env_override_key)
+    ("System Admin", "admin@zoning.local", "admin", "SEED_ADMIN_PASSWORD"),
     # 3 Team Leads
-    ("Data Team Lead", "datalead@zoning.local", "DataLead@123", "data_team_lead"),
-    ("QA Team Lead", "qalead@zoning.local", "QaLead@123", "qa_team_lead"),
-    ("Database Team Lead", "dblead@zoning.local", "DbLead@123", "db_team_lead"),
+    ("Data Team Lead", "datalead@zoning.local", "data_team_lead", "SEED_DATA_LEAD_PASSWORD"),
+    ("QA Team Lead", "qalead@zoning.local", "qa_team_lead", "SEED_QA_LEAD_PASSWORD"),
+    ("Database Team Lead", "dblead@zoning.local", "db_team_lead", "SEED_DB_LEAD_PASSWORD"),
     # 5 Data Team Members
-    ("Ahmed Khan", "akhan@zoning.local", "Data@123", "data_team"),
-    ("Saad Ali", "sali@zoning.local", "Data@123", "data_team"),
-    ("Muhammad Bilal", "data3@zoning.local", "Data3@123", "data_team"),
-    ("Hassan Raza", "data4@zoning.local", "Data4@123", "data_team"),
-    ("Zainab Tariq", "data5@zoning.local", "Data5@123", "data_team"),
+    ("Ahmed Khan", "akhan@zoning.local", "data_team", "SEED_DATA_PASSWORD"),
+    ("Saad Ali", "sali@zoning.local", "data_team", "SEED_DATA_PASSWORD"),
+    ("Muhammad Bilal", "data3@zoning.local", "data_team", "SEED_DATA_PASSWORD"),
+    ("Hassan Raza", "data4@zoning.local", "data_team", "SEED_DATA_PASSWORD"),
+    ("Zainab Tariq", "data5@zoning.local", "data_team", "SEED_DATA_PASSWORD"),
     # 5 Team Lead / QA Members
-    ("Tariq Ahmed", "tahmed@zoning.local", "Qa@12345", "team_lead_qa"),
-    ("Nadia Malik", "qa2@zoning.local", "Qa2@12345", "team_lead_qa"),
-    ("Faisal Iqbal", "qa3@zoning.local", "Qa3@12345", "team_lead_qa"),
-    ("Usman Farooq", "qa4@zoning.local", "Qa4@12345", "team_lead_qa"),
-    ("Kamran Mahmood", "qa5@zoning.local", "Qa5@12345", "team_lead_qa"),
+    ("Tariq Ahmed", "tahmed@zoning.local", "team_lead_qa", "SEED_QA_PASSWORD"),
+    ("Nadia Malik", "qa2@zoning.local", "team_lead_qa", "SEED_QA_PASSWORD"),
+    ("Faisal Iqbal", "qa3@zoning.local", "team_lead_qa", "SEED_QA_PASSWORD"),
+    ("Usman Farooq", "qa4@zoning.local", "team_lead_qa", "SEED_QA_PASSWORD"),
+    ("Kamran Mahmood", "qa5@zoning.local", "team_lead_qa", "SEED_QA_PASSWORD"),
     # 3 Database Team Members
-    ("Bilal Qureshi", "dbteam@zoning.local", "Db@12345", "db_team"),
-    ("Rehan Siddiqui", "db2@zoning.local", "Db2@12345", "db_team"),
-    ("Waqas Sheikh", "db3@zoning.local", "Db3@12345", "db_team"),
+    ("Bilal Qureshi", "dbteam@zoning.local", "db_team", "SEED_DB_PASSWORD"),
+    ("Rehan Siddiqui", "db2@zoning.local", "db_team", "SEED_DB_PASSWORD"),
+    ("Waqas Sheikh", "db3@zoning.local", "db_team", "SEED_DB_PASSWORD"),
 ]
+
+
+def _resolve_password(env_key: str) -> tuple[str, bool]:
+    """Return (password, was_generated)."""
+    val = os.getenv(env_key) or os.getenv("SEED_DEFAULT_PASSWORD")
+    if val:
+        validate_password_policy(val)
+        return val, False
+    return f"Zn!{secrets.token_urlsafe(12)}", True
 
 
 def main() -> None:
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    generated_count = 0
     with get_conn() as conn:
         conn.execute(sql)
-        for name, email, pwd, role in DEFAULT_USERS:
+        for name, email, role, env_key in DEFAULT_USERS:
+            pwd, was_generated = _resolve_password(env_key)
+            if was_generated:
+                generated_count += 1
             conn.execute(
                 """
                 INSERT INTO users (name, email, password_hash, role)
                 VALUES (%s, %s, %s, %s)
                 ON CONFLICT (email) DO UPDATE SET
                     name = EXCLUDED.name,
-                    password_hash = EXCLUDED.password_hash,
                     role = EXCLUDED.role,
                     is_active = TRUE
                 """,
                 (name, email, hash_password(pwd), role),
             )
+            if was_generated:
+                print(f"[GENERATED] {email} ({role}) -> set via {env_key} or reset in Admin portal")
         lead_map = {
             "data_team": "datalead@zoning.local",
             "team_lead_qa": "qalead@zoning.local",
@@ -103,6 +125,11 @@ def main() -> None:
             """
         )
     print(f"Schema applied and {len(DEFAULT_USERS)} role accounts seeded successfully.")
+    if generated_count:
+        print(
+            f"NOTE: {generated_count} new accounts used random passwords (not printed). "
+            "Set SEED_DEFAULT_PASSWORD or per-role SEED_*_PASSWORD env vars to supply known initial passwords."
+        )
 
 
 if __name__ == "__main__":

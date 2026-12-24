@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 import psycopg
@@ -12,6 +13,21 @@ from ..security import get_current_user, require_roles
 from ..services.sheets_service import get_sheet_settings, sync_google_sheet
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
+_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def _csv_safe(val):
+    if val is None:
+        return ""
+    s = str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+def _validate_month(reporting_month: str | None) -> None:
+    if reporting_month and not _MONTH_RE.match(reporting_month):
+        raise HTTPException(status_code=400, detail="reporting_month must be a valid YYYY-MM value")
 
 
 @router.get("/stats")
@@ -145,7 +161,7 @@ def get_dashboard_stats(
         GROUP BY u.id, u.name
         ORDER BY u.name
         """,
-        [*params, *params],
+        [*params, *params, *params],
     ).fetchall()
 
     db_workload = conn.execute(
@@ -292,6 +308,7 @@ def download_monthly_progress_csv(
         where.append("t.reporting_month = TO_CHAR(CURRENT_DATE - INTERVAL '1 month', 'YYYY-MM')")
         period_label = "previous_month"
     elif period == "custom" and reporting_month:
+        _validate_month(reporting_month)
         where.append("t.reporting_month = %s")
         params.append(reporting_month)
         period_label = reporting_month
@@ -398,10 +415,10 @@ def download_monthly_progress_csv(
     ])
     for row in [*data_rows, *qa_rows]:
         writer.writerow([
-            row["role_label"],
-            row["name"],
-            row["email"],
-            period_label,
+            _csv_safe(row["role_label"]),
+            _csv_safe(row["name"]),
+            _csv_safe(row["email"]),
+            _csv_safe(period_label),
             row["total_assigned"],
             row["tasks_done"],
             row["unique_cities_done"],
@@ -411,11 +428,12 @@ def download_monthly_progress_csv(
             row["in_process"],
             row["at_hold"],
             row["pending_qa"],
-            row["comments_summary"] or "",
+            _csv_safe(row["comments_summary"] or ""),
             row["avg_accuracy_pct"] if row["avg_accuracy_pct"] is not None else "",
         ])
 
-    filename = f"monthly_progress_{period_label}.csv"
+    safe_label = re.sub(r"[^a-zA-Z0-9_-]", "_", period_label)
+    filename = f"monthly_progress_{safe_label}.csv"
     return Response(
         content=output.getvalue(),
         media_type="text/csv; charset=utf-8",

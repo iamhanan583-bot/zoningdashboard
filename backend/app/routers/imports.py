@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import zipfile
 from collections import defaultdict
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -45,8 +46,8 @@ async def upload_monthly_csv(
     user: dict = Depends(require_roles("admin")),
     conn: psycopg.Connection = Depends(get_db),
 ):
-    if len(reporting_month) != 7 or reporting_month[4] != "-":
-        raise HTTPException(status_code=400, detail="reporting_month must be in YYYY-MM format")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", reporting_month):
+        raise HTTPException(status_code=400, detail="reporting_month must be a valid YYYY-MM value")
 
     raw = (await file.read()).decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))
@@ -76,6 +77,7 @@ async def upload_monthly_csv(
     total_rows = 0
     created_count = 0
     flagged_count = 0
+    skipped_duplicates = 0
     seen_in_csv: dict[str, int] = defaultdict(int)
     created_tasks = []
 
@@ -123,7 +125,8 @@ async def upload_monthly_csv(
 
         seen_in_csv[city_id] += 1
         if seen_in_csv[city_id] > 1:
-            # Flag duplicate occurrence for review while still creating a separate update task per spec
+            skipped_duplicates += 1
+            flagged_count += 1
             log_exception(
                 conn,
                 source_type="monthly_csv",
@@ -133,10 +136,35 @@ async def upload_monthly_csv(
                 details={
                     "row": idx,
                     "occurrence": seen_in_csv[city_id],
-                    "note": "Separate update task created; flagged for review",
+                    "note": "Skipped duplicate row within the same monthly CSV",
                 },
             )
-            flagged_count += 1
+            continue
+
+        existing_task = conn.execute(
+            """
+            SELECT id FROM update_tasks
+            WHERE city_id = %s AND reporting_month = %s
+            LIMIT 1
+            """,
+            (city_id, reporting_month),
+        ).fetchone()
+        if existing_task:
+            skipped_duplicates += 1
+            log_exception(
+                conn,
+                source_type="monthly_csv",
+                error_reason="duplicate_monthly_task_skipped",
+                reference_id=str(import_id),
+                raw_identifier=city_id,
+                details={
+                    "row": idx,
+                    "existing_task_id": existing_task["id"],
+                    "reporting_month": reporting_month,
+                    "note": "Task already exists for this city and reporting month",
+                },
+            )
+            continue
 
         task = conn.execute(
             """
@@ -173,6 +201,7 @@ async def upload_monthly_csv(
         "reporting_month": reporting_month,
         "total_rows": total_rows,
         "tasks_created": created_count,
+        "skipped_duplicates": skipped_duplicates,
         "flagged_count": flagged_count,
         "tasks": created_tasks,
     }

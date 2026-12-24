@@ -54,6 +54,15 @@ async function apiFetch(path, options = {}) {
   return res.json();
 }
 
+function escHtml(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function fmtDate(d) {
   if (!d) return "—";
   return new Date(d).toLocaleString();
@@ -66,6 +75,13 @@ function getStatusBadge(task) {
 }
 
 function logout() {
+  const prevToken = TOKEN;
+  if (prevToken) {
+    fetch(`${API}/api/auth/logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${prevToken}` },
+    }).catch(() => {});
+  }
   TOKEN = "";
   CURRENT_USER = null;
   sessionStorage.removeItem("zoning_token");
@@ -143,17 +159,17 @@ async function initApp() {
 
     const states = await apiFetch("/api/cities/states");
     const stateSel = document.getElementById("filter-state");
-    stateSel.innerHTML = `<option value="">All States</option>` + states.map((s) => `<option value="${s}">${s}</option>`).join("");
+    stateSel.innerHTML = `<option value="">All States</option>` + states.map((s) => `<option value="${escHtml(s)}">${escHtml(s)}</option>`).join("");
 
     if (["admin", "data_team_lead", "qa_team_lead", "db_team_lead"].includes(CURRENT_USER.role)) {
       ASSIGNEES = await apiFetch("/api/tasks/assignees");
       document.getElementById("filter-data-assignee").innerHTML =
         `<option value="">All Data Staff</option>` +
-        (ASSIGNEES.data_team || []).map((u) => `<option value="${u.id}">${u.name}</option>`).join("");
+        (ASSIGNEES.data_team || []).map((u) => `<option value="${Number(u.id)}">${escHtml(u.name)}</option>`).join("");
 
       document.getElementById("filter-qa-assignee").innerHTML =
         `<option value="">All QA Staff</option>` +
-        (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${u.id}">${u.name}</option>`).join("");
+        (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${Number(u.id)}">${escHtml(u.name)}</option>`).join("");
     }
 
     await refreshAll();
@@ -289,16 +305,16 @@ async function loadStats() {
     document.getElementById("data-workload-tbody").innerHTML = data.data_team_workload
       .map(
         (w) => `<tr>
-          <td class="px-4 py-2.5 font-medium whitespace-nowrap">${w.name}</td>
-          <td class="px-4 py-2.5">${w.total_assigned}</td>
-          <td class="px-4 py-2.5">${w.in_process}</td>
-          <td class="px-4 py-2.5 text-orange-600 font-semibold">${w.at_hold}</td>
-          <td class="px-4 py-2.5">${w.submitted_for_qa}</td>
-          <td class="px-4 py-2.5 text-emerald-600 font-semibold">${w.completed}</td>
-          <td class="px-4 py-2.5 font-semibold">${w.sum_city_zones ?? 0}</td>
-          <td class="px-4 py-2.5 font-semibold">${w.sum_applied_zones ?? 0}</td>
-          <td class="px-4 py-2.5 font-bold text-slate-900">${w.sum_zones_covered ?? 0}</td>
-          <td class="px-4 py-2.5 font-semibold">${w.avg_accuracy_pct != null ? w.avg_accuracy_pct + "%" : "—"}</td>
+          <td class="px-4 py-2.5 font-medium whitespace-nowrap">${escHtml(w.name)}</td>
+          <td class="px-4 py-2.5">${escHtml(w.total_assigned)}</td>
+          <td class="px-4 py-2.5">${escHtml(w.in_process)}</td>
+          <td class="px-4 py-2.5 text-orange-600 font-semibold">${escHtml(w.at_hold)}</td>
+          <td class="px-4 py-2.5">${escHtml(w.submitted_for_qa)}</td>
+          <td class="px-4 py-2.5 text-emerald-600 font-semibold">${escHtml(w.completed)}</td>
+          <td class="px-4 py-2.5 font-semibold">${escHtml(w.sum_city_zones ?? 0)}</td>
+          <td class="px-4 py-2.5 font-semibold">${escHtml(w.sum_applied_zones ?? 0)}</td>
+          <td class="px-4 py-2.5 font-bold text-slate-900">${escHtml(w.sum_zones_covered ?? 0)}</td>
+          <td class="px-4 py-2.5 font-semibold">${w.avg_accuracy_pct != null ? escHtml(w.avg_accuracy_pct) + "%" : "—"}</td>
         </tr>`
       )
       .join("");
@@ -306,13 +322,13 @@ async function loadStats() {
     document.getElementById("qa-workload-tbody").innerHTML = data.qa_team_workload
       .map(
         (w) => `<tr>
-          <td class="px-4 py-2.5 font-medium whitespace-nowrap">${w.name}</td>
-          <td class="px-4 py-2.5 text-amber-700 font-semibold">${w.assigned_for_qa}</td>
-          <td class="px-4 py-2.5 text-emerald-600 font-semibold">${w.qa_completed}</td>
-          <td class="px-4 py-2.5 font-semibold">${w.sum_city_zones ?? 0}</td>
-          <td class="px-4 py-2.5 font-semibold">${w.sum_applied_zones ?? 0}</td>
-          <td class="px-4 py-2.5 font-bold text-slate-900">${w.sum_zones_covered ?? 0}</td>
-          <td class="px-4 py-2.5 font-semibold">${w.avg_accuracy_pct != null ? w.avg_accuracy_pct + "%" : "—"}</td>
+          <td class="px-4 py-2.5 font-medium whitespace-nowrap">${escHtml(w.name)}</td>
+          <td class="px-4 py-2.5 text-amber-700 font-semibold">${escHtml(w.assigned_for_qa)}</td>
+          <td class="px-4 py-2.5 text-emerald-600 font-semibold">${escHtml(w.qa_completed)}</td>
+          <td class="px-4 py-2.5 font-semibold">${escHtml(w.sum_city_zones ?? 0)}</td>
+          <td class="px-4 py-2.5 font-semibold">${escHtml(w.sum_applied_zones ?? 0)}</td>
+          <td class="px-4 py-2.5 font-bold text-slate-900">${escHtml(w.sum_zones_covered ?? 0)}</td>
+          <td class="px-4 py-2.5 font-semibold">${w.avg_accuracy_pct != null ? escHtml(w.avg_accuracy_pct) + "%" : "—"}</td>
         </tr>`
       )
       .join("");
@@ -320,9 +336,9 @@ async function loadStats() {
     document.getElementById("db-workload-tbody").innerHTML = (data.db_team_workload || [])
       .map(
         (w) => `<tr>
-          <td class="px-4 py-2.5 font-medium whitespace-nowrap">${w.name}</td>
-          <td class="px-4 py-2.5">${w.packages_downloaded}</td>
-          <td class="px-4 py-2.5 text-emerald-600 font-semibold">${w.db_confirmed}</td>
+          <td class="px-4 py-2.5 font-medium whitespace-nowrap">${escHtml(w.name)}</td>
+          <td class="px-4 py-2.5">${escHtml(w.packages_downloaded)}</td>
+          <td class="px-4 py-2.5 text-emerald-600 font-semibold">${escHtml(w.db_confirmed)}</td>
         </tr>`
       )
       .join("");
@@ -534,21 +550,21 @@ async function loadTasks() {
     .map((t) => {
       const badge = getStatusBadge(t);
       const actions = buildTaskActions(t);
-      const holdNote = t.is_on_hold && t.hold_reason ? `<div class="text-[11px] text-orange-700 mt-1">Hold: ${t.hold_reason}</div>` : "";
-      const qaAccText = t.data_accuracy_pct !== null && t.data_accuracy_pct !== undefined ? ` (Accuracy: ${t.data_accuracy_pct}%)` : "";
+      const holdNote = t.is_on_hold && t.hold_reason ? `<div class="text-[11px] text-orange-700 mt-1">Hold: ${escHtml(t.hold_reason)}</div>` : "";
+      const qaAccText = t.data_accuracy_pct !== null && t.data_accuracy_pct !== undefined ? ` (Accuracy: ${escHtml(t.data_accuracy_pct)}%)` : "";
       const qaNote = t.latest_qa_decision === "returned_for_correction" && t.latest_qa_comment
-        ? `<div class="text-[11px] text-red-700 mt-1">QA Return: ${t.latest_qa_comment}${qaAccText}</div>`
+        ? `<div class="text-[11px] text-red-700 mt-1">QA Return: ${escHtml(t.latest_qa_comment)}${qaAccText}</div>`
         : "";
-      const dbAccText = t.qa_accuracy_pct !== null && t.qa_accuracy_pct !== undefined ? ` (QA Accuracy: ${t.qa_accuracy_pct}%)` : "";
+      const dbAccText = t.qa_accuracy_pct !== null && t.qa_accuracy_pct !== undefined ? ` (QA Accuracy: ${escHtml(t.qa_accuracy_pct)}%)` : "";
       const dbReturnNote = t.status === "ready_for_qa" && t.db_is_qa_mistake && t.db_notes
-        ? `<div class="text-[11px] text-red-700 mt-1 font-medium">DB Return: ${t.db_notes}${dbAccText}</div>`
+        ? `<div class="text-[11px] text-red-700 mt-1 font-medium">DB Return: ${escHtml(t.db_notes)}${dbAccText}</div>`
         : "";
       const qaMistakeBadge = t.db_is_qa_mistake
         ? `<div class="text-[11px] font-bold text-red-700 mt-0.5">QA Mistake Flagged</div>`
         : "";
-      const dbNotesHtml = t.db_notes ? `<div class="text-[10px] text-slate-600 italic">${t.db_notes}</div>` : "";
+      const dbNotesHtml = t.db_notes ? `<div class="text-[10px] text-slate-600 italic">${escHtml(t.db_notes)}</div>` : "";
       const dbHtml = t.db_updated
-        ? `<span class="text-emerald-700 font-bold">Yes</span><div class="text-[10px] text-slate-500">${fmtDate(t.db_updated_at)}</div>${qaMistakeBadge}${dbNotesHtml}`
+        ? `<span class="text-emerald-700 font-bold">Yes</span><div class="text-[10px] text-slate-500">${escHtml(fmtDate(t.db_updated_at))}</div>${qaMistakeBadge}${dbNotesHtml}`
         : `<span class="text-slate-500">No</span>${t.db_downloaded_at ? `<div class="text-[10px] text-sky-700">Downloaded</div>` : ""}${qaMistakeBadge}${dbNotesHtml}`;
 
       const ovCls =
@@ -578,25 +594,25 @@ async function loadTasks() {
             : `<span class="text-slate-400">—</span>`);
 
       return `<tr class="${badge.row}">
-        <td class="px-4 py-3 text-xs font-mono">#${t.id} <span class="text-slate-500">(${t.reporting_month})</span></td>
-        <td class="px-4 py-3 font-semibold">${t.city_id}</td>
+        <td class="px-4 py-3 text-xs font-mono">#${Number(t.id)} <span class="text-slate-500">(${escHtml(t.reporting_month)})</span></td>
+        <td class="px-4 py-3 font-semibold">${escHtml(t.city_id)}</td>
         <td class="px-4 py-3">
-          <button onclick="openCityModal('${t.city_id}')" class="text-left font-medium text-slate-900 hover:underline">
-            ${t.city_name}, ${t.state}
+          <button type="button" data-city-id="${escHtml(t.city_id)}" onclick="openCityModal(this.dataset.cityId)" class="text-left font-medium text-slate-900 hover:underline">
+            ${escHtml(t.city_name)}, ${escHtml(t.state)}
           </button>
         </td>
         <td class="px-4 py-3 text-xs whitespace-nowrap">
-          <div class="font-medium ${ovCls}">${t.overlay_status || "No/NA"}</div>
-          ${t.overlay_modified_date ? `<div class="text-[10px] text-slate-500 mt-0.5">${t.overlay_modified_date}</div>` : ""}
+          <div class="font-medium ${ovCls}">${escHtml(t.overlay_status || "No/NA")}</div>
+          ${t.overlay_modified_date ? `<div class="text-[10px] text-slate-500 mt-0.5">${escHtml(t.overlay_modified_date)}</div>` : ""}
         </td>
         <td class="px-4 py-3 text-xs whitespace-nowrap">${changeTypeHtml}</td>
-        <td class="px-4 py-3 text-xs">${t.latest_modified_date || "—"}</td>
+        <td class="px-4 py-3 text-xs">${escHtml(t.latest_modified_date || "—")}</td>
         <td class="px-4 py-3">
-          <span class="inline-block whitespace-nowrap px-2.5 py-1 text-xs rounded-full border ${badge.cls}">${badge.label}</span>
+          <span class="inline-block whitespace-nowrap px-2.5 py-1 text-xs rounded-full border ${badge.cls}">${escHtml(badge.label)}</span>
           ${holdNote}${qaNote}${dbReturnNote}
         </td>
-        <td class="px-4 py-3 text-xs">${t.data_assignee_name || "—"}</td>
-        <td class="px-4 py-3 text-xs">${t.qa_assignee_name || "—"}</td>
+        <td class="px-4 py-3 text-xs">${escHtml(t.data_assignee_name || "—")}</td>
+        <td class="px-4 py-3 text-xs">${escHtml(t.qa_assignee_name || "—")}</td>
         <td class="px-4 py-3 text-xs">${dbHtml}</td>
         <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">${actions}</td>
       </tr>`;
@@ -635,14 +651,14 @@ function buildDownloadDropdown(t) {
 
   return `
     <div class="relative inline-block text-left dl-dropdown">
-      <button type="button" onclick="toggleDownloadMenu(event, ${t.id})"
+      <button type="button" onclick="toggleDownloadMenu(event, ${Number(t.id)})"
         class="px-2.5 py-1 text-xs font-semibold bg-slate-200 hover:bg-slate-300 text-slate-800 rounded inline-flex items-center gap-1">
         <span>Download</span>
         <span class="text-[10px]">▾</span>
       </button>
-      <div id="dl-menu-${t.id}" class="hidden absolute right-0 mt-1 w-60 bg-white border border-slate-200 rounded-lg shadow-lg z-30 py-1">
+      <div id="dl-menu-${Number(t.id)}" class="hidden absolute right-0 mt-1 w-60 bg-white border border-slate-200 rounded-lg shadow-lg z-30 py-1">
         <div class="px-3 py-1.5 text-[11px] font-bold text-slate-700 bg-slate-50 border-b border-slate-200">
-          ${t.city_name}, ${t.state} (ID: ${t.city_id}) &bull; Task #${t.id} (${t.reporting_month})
+          ${escHtml(t.city_name)}, ${escHtml(t.state)} (ID: ${escHtml(t.city_id)}) &bull; Task #${Number(t.id)} (${escHtml(t.reporting_month)})
         </div>
         ${optionsHtml}
       </div>
@@ -696,15 +712,15 @@ function buildTaskActions(t) {
   const btns = [];
 
   if (role === "admin" && ["monthly_required", "shp_received", "assigned", "in_process"].includes(t.status)) {
-    const lopts = (ASSIGNEES.data_team_lead || []).map((u) => `<option value="${u.id}" ${t.data_lead_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignDataLead(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Data Lead...</option>${lopts}</select>`);
+    const lopts = (ASSIGNEES.data_team_lead || []).map((u) => `<option value="${Number(u.id)}" ${t.data_lead_id === u.id ? "selected" : ""}>${escHtml(u.name)}</option>`).join("");
+    btns.push(`<select onchange="assignDataLead(${Number(t.id)}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Data Lead...</option>${lopts}</select>`);
   }
 
   if (role === "data_team_lead" && ["monthly_required", "shp_received", "assigned", "in_process"].includes(t.status)) {
-    const opts = (ASSIGNEES.data_team || []).map((u) => `<option value="${u.id}" ${t.data_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignData(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Member...</option>${opts}</select>`);
+    const opts = (ASSIGNEES.data_team || []).map((u) => `<option value="${Number(u.id)}" ${t.data_assignee_id === u.id ? "selected" : ""}>${escHtml(u.name)}</option>`).join("");
+    btns.push(`<select onchange="assignData(${Number(t.id)}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign Member...</option>${opts}</select>`);
     if (t.handoff_holder === "data_team_lead" && (t.submission_file_id || t.submitted_for_qa_at)) {
-      btns.push(`<button onclick="dataLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
+      btns.push(`<button onclick="dataLeadSendAdmin(${Number(t.id)})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
     }
   }
 
@@ -729,22 +745,22 @@ function buildTaskActions(t) {
         if (t.handoff_holder === "data_team_lead" && t.submitted_for_qa_at && t.latest_qa_decision !== "returned_for_correction") {
           btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">Submitted → Sent to Data Lead</span>`);
         } else {
-          btns.push(`<button onclick="openTaskUploadModal(${t.id}, 'submit-updated', '${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}')" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit to Lead</button>`);
+          btns.push(`<button type="button" data-task-label="${escHtml(`${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}`)}" onclick="openTaskUploadModal(${Number(t.id)}, 'submit-updated', this.dataset.taskLabel)" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit to Lead</button>`);
         }
       }
     }
   }
 
   if (role === "admin" && t.status === "ready_for_qa") {
-    const qlopts = (ASSIGNEES.qa_team_lead || []).map((u) => `<option value="${u.id}" ${t.qa_lead_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignQALead(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Lead...</option>${qlopts}</select>`);
+    const qlopts = (ASSIGNEES.qa_team_lead || []).map((u) => `<option value="${Number(u.id)}" ${t.qa_lead_id === u.id ? "selected" : ""}>${escHtml(u.name)}</option>`).join("");
+    btns.push(`<select onchange="assignQALead(${Number(t.id)}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Lead...</option>${qlopts}</select>`);
   }
 
   if (role === "qa_team_lead" && t.status === "ready_for_qa") {
-    const qopts = (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${u.id}" ${t.qa_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignQA(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Member...</option>${qopts}</select>`);
+    const qopts = (ASSIGNEES.team_lead_qa || []).map((u) => `<option value="${Number(u.id)}" ${t.qa_assignee_id === u.id ? "selected" : ""}>${escHtml(u.name)}</option>`).join("");
+    btns.push(`<select onchange="assignQA(${Number(t.id)}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign QA Member...</option>${qopts}</select>`);
     if (!t.db_is_qa_mistake && t.handoff_holder === "qa_team_lead" && (t.qa_file_id || t.qa_completed_at)) {
-      btns.push(`<button onclick="qaLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
+      btns.push(`<button onclick="qaLeadSendAdmin(${Number(t.id)})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
     }
   }
 
@@ -757,16 +773,16 @@ function buildTaskActions(t) {
   }
 
   if (role === "admin" && t.status === "qa_completed" && !t.db_updated) {
-    const dblopts = (ASSIGNEES.db_team_lead || []).map((u) => `<option value="${u.id}" ${t.db_lead_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-    btns.push(`<select onchange="assignDBLead(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign DB Lead...</option>${dblopts}</select>`);
+    const dblopts = (ASSIGNEES.db_team_lead || []).map((u) => `<option value="${Number(u.id)}" ${t.db_lead_id === u.id ? "selected" : ""}>${escHtml(u.name)}</option>`).join("");
+    btns.push(`<select onchange="assignDBLead(${Number(t.id)}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign DB Lead...</option>${dblopts}</select>`);
   }
 
   if (role === "db_team_lead" && t.status === "qa_completed") {
     if (!t.db_updated) {
-      const dbmopts = (ASSIGNEES.db_team || []).map((u) => `<option value="${u.id}" ${t.db_assignee_id === u.id ? "selected" : ""}>${u.name}</option>`).join("");
-      btns.push(`<select onchange="assignDB(${t.id}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign DB Member...</option>${dbmopts}</select>`);
+      const dbmopts = (ASSIGNEES.db_team || []).map((u) => `<option value="${Number(u.id)}" ${t.db_assignee_id === u.id ? "selected" : ""}>${escHtml(u.name)}</option>`).join("");
+      btns.push(`<select onchange="assignDB(${Number(t.id)}, this.value)" class="text-xs border rounded px-1.5 py-1 bg-white"><option value="">Assign DB Member...</option>${dbmopts}</select>`);
     } else if (t.handoff_holder === "db_team_lead") {
-      btns.push(`<button onclick="dbLeadSendAdmin(${t.id})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
+      btns.push(`<button onclick="dbLeadSendAdmin(${Number(t.id)})" class="px-2 py-1 text-xs bg-emerald-600 text-white rounded">Send to Admin</button>`);
     }
   }
 
@@ -1308,17 +1324,17 @@ async function loadTaskErrors(taskId) {
           <div class="space-y-1">
             <div class="flex items-center gap-2">
               ${badge}
-              <span class="text-xs font-semibold text-slate-700">${formatUnderscoreText(r.target_role)}</span>
-              <span class="text-[11px] text-slate-400">by ${r.created_by_name || "System"} • ${fmtDate(r.created_at)}</span>
+              <span class="text-xs font-semibold text-slate-700">${escHtml(formatUnderscoreText(r.target_role))}</span>
+              <span class="text-[11px] text-slate-400">by ${escHtml(r.created_by_name || "System")} • ${escHtml(fmtDate(r.created_at))}</span>
             </div>
-            <p class="text-xs text-slate-800">${r.comment}</p>
+            <p class="text-xs text-slate-800">${escHtml(r.comment)}</p>
           </div>
           ${resolveBtn}
         </div>`;
       })
       .join("");
   } catch (e) {
-    listEl.innerHTML = `<p class="text-xs text-red-600">${e.message}</p>`;
+    listEl.innerHTML = `<p class="text-xs text-red-600">${escHtml(e.message)}</p>`;
   }
 }
 
@@ -1552,7 +1568,7 @@ async function loadCities() {
 
       const ovVal = c.overlay_status || "No/NA";
       const ovCls = ovStyles[ovVal] || ovStyles["No/NA"];
-      const overlaySelect = `<select onclick="event.stopPropagation()" onchange="updateCityOverlay('${c.city_id}', this.value)"
+      const overlaySelect = `<select data-city-id="${escHtml(c.city_id)}" onclick="event.stopPropagation()" onchange="updateCityOverlay(this.dataset.cityId, this.value)"
         class="px-2 py-1 text-xs rounded-lg border ${ovCls}">
         <option value="Yes/Done" ${ovVal === "Yes/Done" ? "selected" : ""}>Yes/Done</option>
         <option value="Yes/Pending" ${ovVal === "Yes/Pending" ? "selected" : ""}>Yes/Pending</option>
@@ -1560,28 +1576,28 @@ async function loadCities() {
       </select>`;
 
       const overlayDateText = c.overlay_modified_date
-        ? `<div class="text-[11px] text-slate-500 mt-0.5">${c.overlay_modified_date}</div>`
+        ? `<div class="text-[11px] text-slate-500 mt-0.5">${escHtml(c.overlay_modified_date)}</div>`
         : "";
       const overlayCell = `
         <div class="inline-flex items-center gap-1.5" onclick="event.stopPropagation()">
           ${overlaySelect}
-          <button type="button" onclick="openOverlayDatePicker('${c.city_id}')" title="Set Overlay Modified Date"
+          <button type="button" data-city-id="${escHtml(c.city_id)}" onclick="openOverlayDatePicker(this.dataset.cityId)" title="Set Overlay Modified Date"
             style="padding:4px 5px;line-height:1;" class="rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center">
             <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           </button>
-          <input id="ov-date-${c.city_id}" type="date" value="${c.overlay_modified_date || ""}" onchange="updateCityOverlayDate('${c.city_id}', this.value)"
+          <input id="ov-date-${escHtml(c.city_id)}" data-city-id="${escHtml(c.city_id)}" type="date" value="${escHtml(c.overlay_modified_date || "")}" onchange="updateCityOverlayDate(this.dataset.cityId, this.value)"
             style="position:absolute;opacity:0;width:0;height:0;pointer-events:none;" />
         </div>
         ${overlayDateText}`;
 
-      return `<tr class="hover:bg-slate-50 cursor-pointer" onclick="openCityModal('${c.city_id}')">
-        <td class="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">${c.city_id}</td>
-        <td class="px-4 py-2.5 font-medium whitespace-nowrap">${c.city_name}</td>
-        <td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${c.county || "—"}</td>
-        <td class="px-4 py-2.5 whitespace-nowrap">${c.state}</td>
+      return `<tr class="hover:bg-slate-50 cursor-pointer" data-city-id="${escHtml(c.city_id)}" onclick="openCityModal(this.dataset.cityId)">
+        <td class="px-4 py-2.5 font-mono font-semibold whitespace-nowrap">${escHtml(c.city_id)}</td>
+        <td class="px-4 py-2.5 font-medium whitespace-nowrap">${escHtml(c.city_name)}</td>
+        <td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${escHtml(c.county || "—")}</td>
+        <td class="px-4 py-2.5 whitespace-nowrap">${escHtml(c.state)}</td>
         <td class="px-4 py-2.5 whitespace-nowrap relative">${overlayCell}</td>
         <td class="px-4 py-2.5 text-xs whitespace-nowrap">${badgeHtml}</td>
-        <td class="px-4 py-2.5 font-semibold text-right whitespace-nowrap">${c.total_tasks_count}</td>
+        <td class="px-4 py-2.5 font-semibold text-right whitespace-nowrap">${Number(c.total_tasks_count || 0)}</td>
       </tr>`;
     })
     .join("");
@@ -1639,31 +1655,31 @@ window.openCityModal = async (cityId) => {
         const b = getStatusBadge(t);
         const filesHtml = t.files
           .map(
-            (f) => `<button type="button" onclick="downloadTaskFile(${t.id}, ${f.id}, '${f.stage_type}')" class="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded border">
-              ${formatUnderscoreText(f.stage_type)} v${f.version_no} (${f.original_folder_name}) ↓
+            (f) => `<button type="button" data-stage="${escHtml(f.stage_type)}" onclick="downloadTaskFile(${Number(t.id)}, ${Number(f.id)}, this.dataset.stage)" class="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded border">
+              ${escHtml(formatUnderscoreText(f.stage_type))} v${Number(f.version_no)} (${escHtml(f.original_folder_name)}) ↓
             </button>`
           )
           .join(" ");
         const qaHtml = (t.qa_reviews || [])
-          .map((q) => `<div class="text-xs text-slate-600">QA (${formatUnderscoreText(q.decision)}) by ${q.qa_user_name || "QA"}: ${q.comments || "—"}</div>`)
+          .map((q) => `<div class="text-xs text-slate-600">QA (${escHtml(formatUnderscoreText(q.decision))}) by ${escHtml(q.qa_user_name || "QA")}: ${escHtml(q.comments || "—")}</div>`)
           .join("");
         const timelineHtml = t.timeline
           .map((ev) => {
             if (ev.event_type === "handoff") {
               const lbl = ev.metadata?.label || "Handoff";
-              return `<li class="text-xs text-slate-700"><span class="font-mono text-slate-400">${fmtDate(ev.created_at)}</span> — <strong>${lbl}</strong>: ${ev.old_value || ""} → ${ev.new_value || ""}</li>`;
+              return `<li class="text-xs text-slate-700"><span class="font-mono text-slate-400">${escHtml(fmtDate(ev.created_at))}</span> — <strong>${escHtml(lbl)}</strong>: ${escHtml(ev.old_value || "")} → ${escHtml(ev.new_value || "")}</li>`;
             }
-            return `<li class="text-xs text-slate-600"><span class="font-mono text-slate-400">${fmtDate(ev.created_at)}</span> — <strong>${formatUnderscoreText(ev.event_type)}</strong> by ${ev.actor_name || "System"}</li>`;
+            return `<li class="text-xs text-slate-600"><span class="font-mono text-slate-400">${escHtml(fmtDate(ev.created_at))}</span> — <strong>${escHtml(formatUnderscoreText(ev.event_type))}</strong> by ${escHtml(ev.actor_name || "System")}</li>`;
           })
           .join("");
 
         return `<div class="border border-slate-200 rounded-xl p-4 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="font-bold text-sm">Task #${t.id} — Month ${t.reporting_month}</div>
-            <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full border ${b.cls}">${b.label}</span>
+            <div class="font-bold text-sm">Task #${Number(t.id)} — Month ${escHtml(t.reporting_month)}</div>
+            <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full border ${b.cls}">${escHtml(b.label)}</span>
           </div>
-          <div class="text-xs text-slate-600">Data Assignee: ${t.data_assignee_name || "—"} | QA Assignee: ${t.qa_assignee_name || "—"} | DB Updated: ${t.db_updated ? "Yes (" + fmtDate(t.db_updated_at) + ")" : "No"}</div>
-          <div class="text-xs text-slate-600">City Zones: <strong>${t.city_zones ?? 0}</strong> | Applied Zones: <strong>${t.applied_zones ?? 0}</strong> | Zones Covered: <strong>${t.zones_covered ?? 0}</strong>${t.qa_mistakes_notes ? ` | QA Notes: <span class="text-red-700">${t.qa_mistakes_notes}</span>` : ""}</div>
+          <div class="text-xs text-slate-600">Data Assignee: ${escHtml(t.data_assignee_name || "—")} | QA Assignee: ${escHtml(t.qa_assignee_name || "—")} | DB Updated: ${t.db_updated ? "Yes (" + escHtml(fmtDate(t.db_updated_at)) + ")" : "No"}</div>
+          <div class="text-xs text-slate-600">City Zones: <strong>${escHtml(t.city_zones ?? 0)}</strong> | Applied Zones: <strong>${escHtml(t.applied_zones ?? 0)}</strong> | Zones Covered: <strong>${escHtml(t.zones_covered ?? 0)}</strong>${t.qa_mistakes_notes ? ` | QA Notes: <span class="text-red-700">${escHtml(t.qa_mistakes_notes)}</span>` : ""}</div>
           ${qaHtml}
           <div class="flex flex-wrap gap-2 pt-1">${filesHtml || '<span class="text-xs text-slate-400">No files uploaded yet</span>'}</div>
           <ul class="pt-2 border-t border-slate-100 space-y-1">${timelineHtml}</ul>
@@ -1701,12 +1717,12 @@ async function loadExceptions() {
   document.getElementById("exceptions-tbody").innerHTML = rows
     .map(
       (r) => `<tr>
-        <td class="px-3 py-2 font-medium text-slate-700">${EXCEPTION_SOURCES[r.source_type] || formatUnderscoreText(r.source_type)}</td>
-        <td class="px-3 py-2 font-mono">${r.raw_identifier || r.reference_id || "—"}</td>
-        <td class="px-3 py-2 text-red-700 font-medium">${EXCEPTION_REASONS[r.error_reason] || formatUnderscoreText(r.error_reason)}</td>
-        <td class="px-3 py-2">${fmtDate(r.created_at)}</td>
+        <td class="px-3 py-2 font-medium text-slate-700">${escHtml(EXCEPTION_SOURCES[r.source_type] || formatUnderscoreText(r.source_type))}</td>
+        <td class="px-3 py-2 font-mono">${escHtml(r.raw_identifier || r.reference_id || "—")}</td>
+        <td class="px-3 py-2 text-red-700 font-medium">${escHtml(EXCEPTION_REASONS[r.error_reason] || formatUnderscoreText(r.error_reason))}</td>
+        <td class="px-3 py-2">${escHtml(fmtDate(r.created_at))}</td>
         <td class="px-3 py-2 text-right">
-          <button onclick="resolveExc(${r.id})" class="px-2 py-1 bg-slate-800 text-white rounded">Resolve</button>
+          <button onclick="resolveExc(${Number(r.id)})" class="px-2 py-1 bg-slate-800 text-white rounded">Resolve</button>
         </td>
       </tr>`
     )
@@ -1958,7 +1974,7 @@ async function loadUsersAdmin() {
     const leads = users.filter((u) => ["data_team_lead", "qa_team_lead", "db_team_lead"].includes(u.role));
     const leadSel = document.getElementById("usr-lead-id");
     if (leadSel) {
-      leadSel.innerHTML = `<option value="">No Lead (for Leads)</option>` + leads.map((l) => `<option value="${l.id}">${l.name} (${ROLE_LABELS[l.role] || l.role})</option>`).join("");
+      leadSel.innerHTML = `<option value="">No Lead (for Leads)</option>` + leads.map((l) => `<option value="${Number(l.id)}">${escHtml(l.name)} (${escHtml(ROLE_LABELS[l.role] || l.role)})</option>`).join("");
     }
     tbody.innerHTML = users
       .map((u) => {
@@ -1966,17 +1982,17 @@ async function loadUsersAdmin() {
         const targetLeadRole = u.role === "data_team" ? "data_team_lead" : u.role === "team_lead_qa" ? "qa_team_lead" : u.role === "db_team" ? "db_team_lead" : null;
         const matchingLeads = leads.filter((l) => l.role === targetLeadRole);
         const leadCell = isMember
-          ? `<select onchange="updateUserLead(${u.id}, this.value)" class="px-2 py-1 text-xs border rounded bg-white"><option value="">Unlinked</option>${matchingLeads.map((l) => `<option value="${l.id}" ${u.lead_id === l.id ? "selected" : ""}>${l.name}</option>`).join("")}</select>`
+          ? `<select onchange="updateUserLead(${Number(u.id)}, this.value)" class="px-2 py-1 text-xs border rounded bg-white"><option value="">Unlinked</option>${matchingLeads.map((l) => `<option value="${Number(l.id)}" ${u.lead_id === l.id ? "selected" : ""}>${escHtml(l.name)}</option>`).join("")}</select>`
           : `<span class="text-slate-400">—</span>`;
         const statusCls = u.is_active ? "text-emerald-700 font-semibold" : "text-red-600 font-semibold";
         return `<tr>
-          <td class="px-3 py-2 font-medium">${u.name}</td>
-          <td class="px-3 py-2 text-slate-600">${u.email}</td>
-          <td class="px-3 py-2">${ROLE_LABELS[u.role] || u.role}</td>
+          <td class="px-3 py-2 font-medium">${escHtml(u.name)}</td>
+          <td class="px-3 py-2 text-slate-600">${escHtml(u.email)}</td>
+          <td class="px-3 py-2">${escHtml(ROLE_LABELS[u.role] || u.role)}</td>
           <td class="px-3 py-2">${leadCell}</td>
           <td class="px-3 py-2 ${statusCls}">${u.is_active ? "Active" : "Inactive"}</td>
           <td class="px-3 py-2 text-right space-x-1">
-            ${u.role !== "admin" ? `<button type="button" onclick="editUserName(${u.id}, '${u.name.replace(/'/g, "")}')" class="px-2 py-1 text-xs border rounded hover:bg-slate-50">Edit</button><button type="button" onclick="toggleUserActive(${u.id}, ${!u.is_active})" class="px-2 py-1 text-xs rounded ${u.is_active ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}">${u.is_active ? "Deactivate" : "Activate"}</button>` : `<span class="text-slate-400">—</span>`}
+            ${u.role !== "admin" ? `<button type="button" data-user-name="${escHtml(u.name)}" onclick="editUserName(${Number(u.id)}, this.dataset.userName)" class="px-2 py-1 text-xs border rounded hover:bg-slate-50">Edit</button><button type="button" onclick="toggleUserActive(${Number(u.id)}, ${!u.is_active})" class="px-2 py-1 text-xs rounded ${u.is_active ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}">${u.is_active ? "Deactivate" : "Activate"}</button>` : `<span class="text-slate-400">—</span>`}
           </td>
         </tr>`;
       })

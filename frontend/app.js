@@ -742,7 +742,7 @@ function buildTaskActions(t) {
         btns.push(`<button onclick="workStatus(${t.id}, 'resume')" class="px-2 py-1 text-xs bg-sky-600 text-white rounded">Resume</button>`);
       }
       if (role === "data_team") {
-        if (t.handoff_holder === "data_team_lead" && t.submitted_for_qa_at && t.latest_qa_decision !== "returned_for_correction") {
+        if (t.handoff_holder === "data_team_lead" && t.submitted_for_qa_at) {
           btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">Submitted → Sent to Data Lead</span>`);
         } else {
           btns.push(`<button type="button" data-task-label="${escHtml(`${t.city_name}, ${t.state} (ID: ${t.city_id}) • ${t.reporting_month}`)}" onclick="openTaskUploadModal(${Number(t.id)}, 'submit-updated', this.dataset.taskLabel)" class="px-2 py-1 text-xs bg-amber-500 text-white rounded">Submit to Lead</button>`);

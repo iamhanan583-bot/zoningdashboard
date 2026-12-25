@@ -790,8 +790,6 @@ function buildTaskActions(t) {
     if (!t.db_updated) {
       btns.push(`<button onclick="openDBCommentModal(${t.id}, 'return')" class="px-2 py-1 text-xs bg-red-600 hover:bg-red-700 text-white rounded">Return to QA</button>`);
       btns.push(`<button onclick="openDBCommentModal(${t.id}, 'confirm')" class="px-2 py-1 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded">Confirm DB</button>`);
-    } else if (t.handoff_holder === "db_team_lead") {
-      btns.push(`<span class="inline-block px-2 py-1 text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 rounded">DB Confirmed → Sent to DB Lead</span>`);
     }
   }
 

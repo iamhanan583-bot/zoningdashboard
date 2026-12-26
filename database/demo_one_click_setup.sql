@@ -250,6 +250,11 @@ GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
 
+-- Block password_hash column from authenticated/anon SELECT via REST/PostgREST
+REVOKE SELECT ON public.users FROM authenticated;
+GRANT SELECT (id, name, email, role, lead_id, is_active, auth_user_id, token_version, created_at)
+  ON public.users TO authenticated;
+
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.monthly_imports ENABLE ROW LEVEL SECURITY;
@@ -305,7 +310,10 @@ CREATE POLICY tasks_delete_admin ON public.update_tasks FOR DELETE TO authentica
 
 DROP POLICY IF EXISTS task_files_select_scoped ON public.task_files;
 CREATE POLICY task_files_select_scoped ON public.task_files FOR SELECT TO authenticated
-  USING (public.can_access_file_stage(task_id, stage_type));
+  USING (
+    public.can_access_file_stage(task_id, stage_type)
+    OR (uploaded_by = public.current_app_user_id() AND public.can_access_task(task_id))
+  );
 
 DROP POLICY IF EXISTS task_files_insert_scoped ON public.task_files;
 CREATE POLICY task_files_insert_scoped ON public.task_files FOR INSERT TO authenticated

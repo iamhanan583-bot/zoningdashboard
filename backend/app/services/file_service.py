@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import re
+import stat
 import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -88,6 +89,8 @@ def inspect_zip_bytes(data: bytes) -> tuple[list[str], str]:
             for info in infos:
                 if _is_unsafe_zip_path(info.filename):
                     raise ValueError(f"Unsafe path in ZIP archive: {info.filename}")
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise ValueError(f"Symlink entry in ZIP archive is not allowed: {info.filename}")
                 if info.flag_bits & 0x1:
                     raise ValueError(f"Encrypted ZIP entry is not allowed: {info.filename}")
                 if info.is_dir():

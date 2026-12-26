@@ -44,7 +44,15 @@ async def lifespan(app: FastAPI):
         scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="Zoning Data Workflow Dashboard", version="1.0.0", lifespan=lifespan)
+_is_prod = settings.app_env.lower() == "production"
+app = FastAPI(
+    title="Zoning Data Workflow Dashboard",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
+)
 
 allowed_origins = settings.cors_origin_list()
 app.add_middleware(

@@ -152,9 +152,13 @@
       const nLen = view.getUint16(off + 28, true);
       const eLen = view.getUint16(off + 30, true);
       const cLen = view.getUint16(off + 32, true);
+      const extAttr = view.getUint32(off + 38, true);
       const entryName = dec.decode(new Uint8Array(buf, off + 46, nLen)).replace(/\\/g, "/");
       off += 46 + nLen + eLen + cLen;
 
+      if (((extAttr >>> 16) & 0o170000) === 0o120000) {
+        throw new Error(`Symlink entry in ZIP archive is not allowed: ${entryName}`);
+      }
       if (isUnsafeZipPath(entryName)) {
         throw new Error(`Unsafe path in ZIP archive: ${entryName}`);
       }

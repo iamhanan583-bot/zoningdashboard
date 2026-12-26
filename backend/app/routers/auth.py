@@ -67,16 +67,14 @@ def login(payload: LoginRequest, request: Request, conn: psycopg.Connection = De
         "SELECT id, name, email, password_hash, role, lead_id, is_active, COALESCE(token_version, 0) AS token_version FROM users WHERE LOWER(email) = LOWER(%s)",
         (payload.email,),
     ).fetchone()
-    if not user or not verify_password(payload.password, user["password_hash"]):
+    if not user or not verify_password(payload.password, user["password_hash"]) or not user["is_active"]:
         record_failed_login(rate_key)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
-    if not user["is_active"]:
-        record_failed_login(rate_key)
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled")
     if payload.expected_role and user["role"] != payload.expected_role:
+        record_failed_login(rate_key)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied: this account belongs to '{user['role']}', not '{payload.expected_role}' portal.",
+            detail="Access denied: this account is not authorized for this portal.",
         )
 
     clear_failed_logins(rate_key)

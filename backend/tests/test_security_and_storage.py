@@ -132,3 +132,30 @@ def test_security_headers_and_health():
     assert res.headers.get("x-frame-options") == "DENY"
     assert "default-src 'self'" in (res.headers.get("content-security-policy") or "")
     assert res.headers.get("access-control-allow-origin") != "*"
+
+
+def test_zip_rejects_symlink_entries():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zi = zipfile.ZipInfo("tx_dallas/link.shp")
+        zi.external_attr = (0o120777 << 16)
+        zf.writestr(zi, b"/etc/passwd")
+    with pytest.raises(ValueError, match="(?i)symlink"):
+        inspect_zip_bytes(buf.getvalue())
+
+
+def test_production_disables_api_docs(monkeypatch):
+    import app.main as main_mod
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 40)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://app_user:StrongRandomPass99@db.example:5432/zoning")
+    importlib.reload(config_mod)
+    reloaded = importlib.reload(main_mod)
+    assert reloaded.app.docs_url is None
+    assert reloaded.app.redoc_url is None
+    assert reloaded.app.openapi_url is None
+    # Restore dev config
+    monkeypatch.setenv("APP_ENV", "development")
+    importlib.reload(config_mod)
+    importlib.reload(main_mod)
+

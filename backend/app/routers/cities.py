@@ -240,14 +240,24 @@ def get_city_details(
 
     role_filter = ""
     params: list = [city_id]
-    if user["role"] == "data_team":
+    if user["role"] == "data_team_lead":
+        role_filter = " AND (t.data_lead_id = %s OR t.data_assignee_id IN (SELECT id FROM users WHERE lead_id = %s))"
+        params.extend([user["id"], user["id"]])
+    elif user["role"] == "data_team":
         role_filter = " AND t.data_assignee_id = %s"
         params.append(user["id"])
+    elif user["role"] == "qa_team_lead":
+        role_filter = " AND (t.qa_lead_id = %s OR t.qa_assignee_id IN (SELECT id FROM users WHERE lead_id = %s))"
+        params.extend([user["id"], user["id"]])
     elif user["role"] == "team_lead_qa":
         role_filter = " AND t.qa_assignee_id = %s"
         params.append(user["id"])
+    elif user["role"] == "db_team_lead":
+        role_filter = " AND (t.db_lead_id = %s OR t.db_assignee_id IN (SELECT id FROM users WHERE lead_id = %s))"
+        params.extend([user["id"], user["id"]])
     elif user["role"] == "db_team":
-        role_filter = " AND t.status = 'qa_completed'"
+        role_filter = " AND t.status = 'qa_completed' AND t.db_assignee_id = %s"
+        params.append(user["id"])
 
     tasks = conn.execute(
         f"""
@@ -277,7 +287,9 @@ def get_city_details(
     if task_ids:
         files = conn.execute(
             """
-            SELECT tf.*, u.name AS uploaded_by_name
+            SELECT tf.id, tf.task_id, tf.stage_type, tf.version_no, tf.original_folder_name,
+                   tf.file_size_bytes, tf.sha256_hash, tf.is_latest, tf.uploaded_by, tf.uploaded_at,
+                   u.name AS uploaded_by_name
             FROM task_files tf
             LEFT JOIN users u ON u.id = tf.uploaded_by
             WHERE tf.task_id = ANY(%s)

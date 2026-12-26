@@ -971,13 +971,21 @@
           kpis,
           data_team_workload: users.filter((x) => x.role === "data_team").map((w) => {
             const wt = tasks.filter((t) => t.data_assignee_id === w.id);
+            const done = wt.filter((t) => t.status === "qa_completed");
             const accs = wt.map((t) => t.data_accuracy_pct).filter((v) => v !== null && v !== undefined).map(Number);
-            return { user_id: w.id, name: w.name, total_assigned: wt.length, in_process: wt.filter((t) => ["assigned", "in_process"].includes(t.status) && !t.is_on_hold).length, at_hold: wt.filter((t) => t.is_on_hold).length, submitted_for_qa: wt.filter((t) => t.status === "ready_for_qa").length, completed: wt.filter((t) => t.status === "qa_completed").length, avg_accuracy_pct: avg(accs), data_mistakes: 0 };
+            const sumCityZones = done.reduce((s, t) => s + Number(t.city_zones || 0), 0);
+            const sumAppliedZones = done.reduce((s, t) => s + Number(t.applied_zones || 0), 0);
+            const sumZonesCovered = done.reduce((s, t) => s + Number(t.zones_covered != null ? t.zones_covered : (Number(t.city_zones || 0) + Number(t.applied_zones || 0))), 0);
+            return { user_id: w.id, name: w.name, total_assigned: wt.length, in_process: wt.filter((t) => ["assigned", "in_process"].includes(t.status) && !t.is_on_hold).length, at_hold: wt.filter((t) => t.is_on_hold).length, submitted_for_qa: wt.filter((t) => t.status === "ready_for_qa").length, completed: done.length, sum_city_zones: sumCityZones, sum_applied_zones: sumAppliedZones, sum_zones_covered: sumZonesCovered, avg_accuracy_pct: avg(accs), data_mistakes: 0 };
           }),
           qa_team_workload: users.filter((x) => x.role === "team_lead_qa").map((w) => {
             const wt = tasks.filter((t) => t.qa_assignee_id === w.id);
+            const done = wt.filter((t) => t.status === "qa_completed");
             const accs = wt.map((t) => t.qa_accuracy_pct).filter((v) => v !== null && v !== undefined).map(Number);
-            return { user_id: w.id, name: w.name, assigned_for_qa: wt.filter((t) => t.status === "ready_for_qa").length, qa_completed: wt.filter((t) => t.status === "qa_completed").length, qa_returned: 0, qa_mistakes: 0, avg_accuracy_pct: avg(accs) };
+            const sumCityZones = done.reduce((s, t) => s + Number(t.city_zones || 0), 0);
+            const sumAppliedZones = done.reduce((s, t) => s + Number(t.applied_zones || 0), 0);
+            const sumZonesCovered = done.reduce((s, t) => s + Number(t.zones_covered != null ? t.zones_covered : (Number(t.city_zones || 0) + Number(t.applied_zones || 0))), 0);
+            return { user_id: w.id, name: w.name, assigned_for_qa: wt.filter((t) => t.status === "ready_for_qa").length, qa_completed: done.length, sum_city_zones: sumCityZones, sum_applied_zones: sumAppliedZones, sum_zones_covered: sumZonesCovered, qa_returned: 0, qa_mistakes: 0, avg_accuracy_pct: avg(accs) };
           }),
           db_team_workload: users.filter((x) => x.role === "db_team").map((w) => {
             const wt = tasks.filter((t) => t.db_updated_by === w.id || t.db_downloaded_by === w.id);

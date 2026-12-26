@@ -527,6 +527,7 @@ async function loadTasks() {
   const dataAssignee = document.getElementById("filter-data-assignee").value;
   const qaAssignee = document.getElementById("filter-qa-assignee").value;
   const dbUpdated = FILTER_DB_UPDATED_OVERRIDE || document.getElementById("filter-db-updated").value;
+  const staleDays = document.getElementById("filter-stale").value;
 
   if (search) params.set("search", search);
   if (period === "current_month" || period === "previous_month" || period === "all_time") params.set("period", period);
@@ -535,6 +536,7 @@ async function loadTasks() {
   if (dataAssignee) params.set("data_assignee_id", dataAssignee);
   if (qaAssignee) params.set("qa_assignee_id", qaAssignee);
   if (dbUpdated) params.set("db_updated", dbUpdated);
+  if (staleDays) params.set("stale_days", staleDays);
 
   if (status === "at_hold") {
     params.set("is_on_hold", "true");

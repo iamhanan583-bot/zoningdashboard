@@ -122,6 +122,7 @@ def list_tasks(
     data_assignee_id: int | None = None,
     qa_assignee_id: int | None = None,
     db_updated: bool | None = None,
+    stale_days: int | None = Query(default=None, description="Filter tasks whose city was not modified in last 30/60/90 days"),
     search: str | None = None,
     include_dismissed: bool = False,
     user: dict = Depends(get_current_user),
@@ -161,6 +162,10 @@ def list_tasks(
     if db_updated is not None:
         where.append("t.db_updated = %s")
         params.append(db_updated)
+
+    if stale_days is not None and stale_days > 0:
+        where.append("(c.latest_modified_date IS NULL OR c.latest_modified_date < CURRENT_DATE - (%s * INTERVAL '1 day'))")
+        params.append(stale_days)
 
     if search:
         term = f"%{search.strip()}%"

@@ -317,6 +317,8 @@
     const dbUpdatedParam = q.get("db_updated");
     const statusParam = q.get("status");
     const isOnHoldParam = q.get("is_on_hold");
+    const staleDays = Number(q.get("stale_days") || 0);
+    const staleCutoff = staleDays > 0 ? new Date(Date.now() - staleDays * 86400000).toISOString().slice(0, 10) : null;
 
     const out = [];
     for (const t of tasks) {
@@ -346,6 +348,7 @@
         if (!["assigned", "in_process"].includes(t.status) || t.is_on_hold) continue;
       } else if (statusParam && t.status !== statusParam) continue;
       if (isOnHoldParam === "true" && !t.is_on_hold) continue;
+      if (staleCutoff && c.latest_modified_date && String(c.latest_modified_date).slice(0, 10) >= staleCutoff) continue;
 
       const tFiles = files.filter((f) => f.task_id === t.id);
       const origFile = tFiles.find((x) => x.stage_type === "original_shp" && x.is_latest);
@@ -481,6 +484,8 @@
         const state = (u.searchParams.get("state") || "").trim().toUpperCase();
         const overlay = u.searchParams.get("overlay_status");
         const noActive = u.searchParams.get("no_active_task") === "true";
+        const staleDays = Number(u.searchParams.get("stale_days") || 0);
+        const staleCutoff = staleDays > 0 ? new Date(Date.now() - staleDays * 86400000).toISOString().slice(0, 10) : null;
         const out = cities.map((c) => {
           const ct = tasks.filter((t) => t.city_id === c.city_id);
           const latest = ct[ct.length - 1];
@@ -490,6 +495,7 @@
           if (state && toStateCode(c.state) !== state) return false;
           if (overlay && c.overlay_status !== overlay) return false;
           if (noActive && c.total_tasks_count > 0) return false;
+          if (staleCutoff && c.latest_modified_date && String(c.latest_modified_date).slice(0, 10) >= staleCutoff) return false;
           return true;
         });
         return jsonRes(out);

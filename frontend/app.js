@@ -114,7 +114,7 @@ function configureRolePortal() {
   document.getElementById("portal-title").textContent = ROLE_PORTAL_TITLES[role] || "ZONING DATA WORKFLOW DASHBOARD";
   const cleanName = CURRENT_USER.name.replace(/\s*\((Data|QA Lead|DB)\)\s*$/i, "").trim();
   document.getElementById("user-badge").textContent = (isAdmin || isLead)
-    ? `${cleanName} (${ROLE_LABELS[role] || role})`
+    ? (ROLE_LABELS[role] || role)
     : cleanName;
   document.getElementById("sheet-sync-banner").classList.toggle("hidden", !isAdmin);
 

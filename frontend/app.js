@@ -2046,14 +2046,23 @@ window.editUserName = async (userId, currentName) => {
 };
 
 const btnCreateUser = document.getElementById("btn-create-user");
+const usrRoleSel = document.getElementById("usr-role");
+const usrLeadSel = document.getElementById("usr-lead-id");
+if (usrRoleSel && usrLeadSel) {
+  usrRoleSel.onchange = () => {
+    const isLeadRole = ["data_team_lead", "qa_team_lead", "db_team_lead"].includes(usrRoleSel.value);
+    if (isLeadRole) usrLeadSel.value = "";
+  };
+}
 if (btnCreateUser) {
   btnCreateUser.onclick = async () => {
     const name = document.getElementById("usr-name").value.trim();
     const email = document.getElementById("usr-email").value.trim();
     const password = document.getElementById("usr-password").value;
     const role = document.getElementById("usr-role").value;
-    const leadVal = document.getElementById("usr-lead-id").value;
-    if (!name || !email || password.length < 6) return alert("Enter name, valid email, and password (min 6 chars).");
+    const isLeadRole = ["data_team_lead", "qa_team_lead", "db_team_lead"].includes(role);
+    const leadVal = isLeadRole ? "" : document.getElementById("usr-lead-id").value;
+    if (!name || !email || password.length < 12) return alert("Enter name, valid email, and password (min 12 chars with a letter and number).");
     try {
       await apiFetch("/api/auth/users", {
         method: "POST",
@@ -2063,6 +2072,7 @@ if (btnCreateUser) {
       document.getElementById("usr-name").value = "";
       document.getElementById("usr-email").value = "";
       document.getElementById("usr-password").value = "";
+      if (usrLeadSel) usrLeadSel.value = "";
       ASSIGNEES = await apiFetch("/api/tasks/assignees");
       loadUsersAdmin();
       refreshAll();

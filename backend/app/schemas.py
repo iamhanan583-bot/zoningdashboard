@@ -24,7 +24,7 @@ class LoginRequest(BaseModel):
 class CreateUserRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     email: str = Field(min_length=3, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=12)
     role: RoleType
     lead_id: int | None = None
 

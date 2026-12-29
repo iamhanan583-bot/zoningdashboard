@@ -159,3 +159,103 @@ def test_production_disables_api_docs(monkeypatch):
     importlib.reload(config_mod)
     importlib.reload(main_mod)
 
+
+def test_team_management_create_link_and_deactivate_permissions():
+    from app.routers.auth import create_user, update_user
+    from app.schemas import CreateUserRequest, UpdateUserRequest
+    from fastapi import HTTPException
+
+    class FakeResult:
+        def __init__(self, row=None):
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class FakeConn:
+        def __init__(self):
+            self.seq = 2
+            self.users = {
+                1: {"id": 1, "name": "Admin", "email": "admin@test.local", "password_hash": "x", "role": "admin", "lead_id": None, "is_active": True, "token_version": 0, "created_at": "2026-01-01"},
+            }
+
+        def execute(self, sql, params=()):
+            s = " ".join(sql.split())
+            if "SELECT id FROM users WHERE LOWER(email)" in s:
+                email = params[0].lower()
+                for u in self.users.values():
+                    if u["email"].lower() == email:
+                        return FakeResult({"id": u["id"]})
+                return FakeResult(None)
+            if "SELECT id, role, is_active, lead_id FROM users WHERE id =" in s:
+                u = self.users.get(params[0])
+                return FakeResult(dict(u) if u else None)
+            if "SELECT id, name, email, role, lead_id, is_active FROM users WHERE id =" in s:
+                u = self.users.get(params[0])
+                return FakeResult(dict(u) if u else None)
+            if "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'" in s:
+                cnt = sum(1 for u in self.users.values() if u["role"] == "admin" and u["is_active"] and u["id"] != params[0])
+                return FakeResult({"cnt": cnt})
+            if s.startswith("INSERT INTO users"):
+                uid = self.seq
+                self.seq += 1
+                row = {"id": uid, "name": params[0], "email": params[1], "password_hash": params[2], "role": params[3], "lead_id": params[4], "is_active": True, "token_version": 0, "created_at": "2026-01-01"}
+                self.users[uid] = row
+                return FakeResult({k: v for k, v in row.items() if k not in ("password_hash", "token_version")})
+            if s.startswith("UPDATE users SET"):
+                uid = params[-1]
+                u = self.users[uid]
+                if "is_active = %s" in s:
+                    u["is_active"] = False if "token_version = COALESCE(token_version, 0) + 1" in s else params[0]
+                if "token_version = COALESCE(token_version, 0) + 1" in s:
+                    u["token_version"] += 1
+                if "name = %s" in s:
+                    u["name"] = params[0]
+                return FakeResult({k: v for k, v in u.items() if k not in ("password_hash", "token_version")})
+            raise AssertionError(f"Unexpected SQL: {s}")
+
+    conn = FakeConn()
+    admin = conn.users[1]
+
+    # Create all 3 Team Leads
+    dl = create_user(CreateUserRequest(name="Data Lead", email="dl@t.local", password="StrongPass!2026", role="data_team_lead"), admin, conn)
+    ql = create_user(CreateUserRequest(name="QA Lead", email="ql@t.local", password="StrongPass!2026", role="qa_team_lead"), admin, conn)
+    bl = create_user(CreateUserRequest(name="DB Lead", email="bl@t.local", password="StrongPass!2026", role="db_team_lead"), admin, conn)
+    assert dl["role"] == "data_team_lead" and ql["role"] == "qa_team_lead" and bl["role"] == "db_team_lead"
+
+    # Lead cannot be linked to another Lead
+    with pytest.raises(HTTPException) as e:
+        create_user(CreateUserRequest(name="Bad Lead", email="badl@t.local", password="StrongPass!2026", role="qa_team_lead", lead_id=dl["id"]), admin, conn)
+    assert e.value.status_code == 400
+
+    # Wrong team Lead link MUST be rejected (Data Member linked to QA Lead)
+    with pytest.raises(HTTPException) as e:
+        create_user(CreateUserRequest(name="Bad Mem", email="badm@t.local", password="StrongPass!2026", role="data_team", lead_id=ql["id"]), admin, conn)
+    assert e.value.status_code == 400
+
+    # Create valid Members linked to their own Team Leads
+    dm = create_user(CreateUserRequest(name="Data Mem", email="dm@t.local", password="StrongPass!2026", role="data_team", lead_id=dl["id"]), admin, conn)
+    qm = create_user(CreateUserRequest(name="QA Mem", email="qm@t.local", password="StrongPass!2026", role="team_lead_qa", lead_id=ql["id"]), admin, conn)
+    bm = create_user(CreateUserRequest(name="DB Mem", email="bm@t.local", password="StrongPass!2026", role="db_team", lead_id=bl["id"]), admin, conn)
+    assert dm["lead_id"] == dl["id"] and qm["lead_id"] == ql["id"] and bm["lead_id"] == bl["id"]
+
+    # Duplicate email rejected (409)
+    with pytest.raises(HTTPException) as e:
+        create_user(CreateUserRequest(name="Dup", email="dm@t.local", password="StrongPass!2026", role="data_team", lead_id=dl["id"]), admin, conn)
+    assert e.value.status_code == 409
+
+    # Admin cannot deactivate or demote themselves
+    with pytest.raises(HTTPException) as e:
+        update_user(1, UpdateUserRequest(is_active=False), admin, conn)
+    assert e.value.status_code == 400
+    with pytest.raises(HTTPException) as e:
+        update_user(1, UpdateUserRequest(role="data_team"), admin, conn)
+    assert e.value.status_code == 400
+
+    # Deactivating a member bumps token_version (invalidates existing JWT immediately)
+    prev_tv = conn.users[dm["id"]]["token_version"]
+    updated = update_user(dm["id"], UpdateUserRequest(is_active=False), admin, conn)
+    assert updated["is_active"] is False
+    assert conn.users[dm["id"]]["token_version"] == prev_tv + 1
+
+

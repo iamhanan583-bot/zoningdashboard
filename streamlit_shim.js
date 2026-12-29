@@ -468,7 +468,7 @@
         if (body.role !== undefined) patch.role = body.role;
         if (Object.prototype.hasOwnProperty.call(body, "lead_id")) patch.lead_id = body.lead_id;
         if (body.is_active !== undefined) patch.is_active = body.is_active;
-        const res = await sb(`users?id=eq.${uid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
+        const res = await sb(`users?id=eq.${uid}&select=id,name,email,role,lead_id,is_active,created_at`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
         return jsonRes(res[0]);
       }
 
@@ -575,7 +575,7 @@
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
         const lid = Number(JSON.parse(init.body || "{}").lead_id);
-        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true`, {}, accessToken)]);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true&select=id,name,role,lead_id,is_active`, {}, accessToken)]);
         const cur = tasks[0], lead = leads[0];
         if (!cur || cur.db_updated) return errRes("Task not found or already completed", 400);
         if (!lead || lead.role !== "data_team_lead") return errRes("Invalid Data Team Lead", 400);
@@ -590,7 +590,7 @@
         if (user.role !== "data_team_lead") return errRes("Only Data Team Lead can assign Data Members", 403);
         const tid = Number(m[1]);
         const uid = Number(JSON.parse(init.body || "{}").data_assignee_id);
-        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${uid}&is_active=eq.true`, {}, accessToken)]);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${uid}&is_active=eq.true&select=id,name,role,lead_id,is_active`, {}, accessToken)]);
         const cur = tasks[0], mem = mems[0];
         if (!cur || cur.data_lead_id !== user.id) return errRes("Task not in your queue", 403);
         if (!mem || mem.role !== "data_team" || mem.lead_id !== user.id) return errRes("Member does not belong to your team", 403);
@@ -637,8 +637,8 @@
         const patch = { handoff_holder: "data_team_lead", is_on_hold: false, hold_reason: null, submitted_for_qa_at: new Date().toISOString() };
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
         const leadRow = cur.data_lead_id
-          ? (await sb(`users?id=eq.${cur.data_lead_id}`, {}, accessToken))[0]
-          : (await sb("users?role=eq.data_team_lead&is_active=eq.true&limit=1", {}, accessToken))[0];
+          ? (await sb(`users?id=eq.${cur.data_lead_id}&select=id,name,role`, {}, accessToken))[0]
+          : (await sb("users?role=eq.data_team_lead&is_active=eq.true&select=id,name,role&limit=1", {}, accessToken))[0];
         if (leadRow) await logHandoff(tid, cur.city_id, user, leadRow, "Data Member to Data Lead");
         return jsonRes({ task: res[0], file: savedFile });
       }
@@ -650,7 +650,7 @@
         const [tasks, subFiles, admins] = await Promise.all([
           sb(`update_tasks?id=eq.${tid}`, {}, accessToken),
           sb(`task_files?task_id=eq.${tid}&stage_type=eq.data_team_submission&is_latest=eq.true&limit=1`, {}, accessToken),
-          sb("users?role=eq.admin&is_active=eq.true&limit=1", {}, accessToken),
+          sb("users?role=eq.admin&is_active=eq.true&select=id,name,role&limit=1", {}, accessToken),
         ]);
         const cur = tasks[0];
         if (!cur || cur.data_lead_id !== user.id) return errRes("Task not in your Data queue", 403);
@@ -665,7 +665,7 @@
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
         const lid = Number(JSON.parse(init.body || "{}").lead_id);
-        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true`, {}, accessToken)]);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true&select=id,name,role,lead_id,is_active`, {}, accessToken)]);
         const cur = tasks[0], lead = leads[0];
         if (!cur || cur.status !== "ready_for_qa") return errRes("Only Ready for QA tasks can be assigned to QA Lead", 400);
         if (!lead || lead.role !== "qa_team_lead") return errRes("Invalid QA Team Lead", 400);
@@ -679,7 +679,7 @@
         if (user.role !== "qa_team_lead") return errRes("Only QA Team Lead can assign QA Members", 403);
         const tid = Number(m[1]);
         const qid = Number(JSON.parse(init.body || "{}").qa_assignee_id);
-        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${qid}&is_active=eq.true`, {}, accessToken)]);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${qid}&is_active=eq.true&select=id,name,role,lead_id,is_active`, {}, accessToken)]);
         const cur = tasks[0], mem = mems[0];
         if (!cur || cur.qa_lead_id !== user.id) return errRes("Task not in your QA queue", 403);
         if (!mem || mem.role !== "team_lead_qa" || mem.lead_id !== user.id) return errRes("Member does not belong to your QA team", 403);
@@ -725,7 +725,7 @@
         const patch = { status: "in_process", handoff_holder: "data_team", submitted_for_qa_at: null, qa_mistakes_notes: body.comments };
         if (body.data_accuracy_pct !== undefined && body.data_accuracy_pct !== null) patch.data_accuracy_pct = Number(body.data_accuracy_pct);
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
-        const dMem = t.data_assignee_id ? (await sb(`users?id=eq.${t.data_assignee_id}`, {}, accessToken))[0] : null;
+        const dMem = t.data_assignee_id ? (await sb(`users?id=eq.${t.data_assignee_id}&select=id,name,role`, {}, accessToken))[0] : null;
         if (dMem) await logHandoff(tid, t.city_id, user, dMem, "QA Member Returned to Data Member");
         return jsonRes(res[0]);
       }
@@ -761,8 +761,8 @@
         if (notes.trim()) patch.qa_mistakes_notes = notes.trim();
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
         const qLead = t.qa_lead_id
-          ? (await sb(`users?id=eq.${t.qa_lead_id}`, {}, accessToken))[0]
-          : (await sb("users?role=eq.qa_team_lead&is_active=eq.true&limit=1", {}, accessToken))[0];
+          ? (await sb(`users?id=eq.${t.qa_lead_id}&select=id,name,role`, {}, accessToken))[0]
+          : (await sb("users?role=eq.qa_team_lead&is_active=eq.true&select=id,name,role&limit=1", {}, accessToken))[0];
         if (qLead) await logHandoff(tid, t.city_id, user, qLead, "QA Member to QA Lead");
         return jsonRes({ task: res[0], file: savedQaFile });
       }
@@ -774,7 +774,7 @@
         const [tasks, qaFiles, admins] = await Promise.all([
           sb(`update_tasks?id=eq.${tid}`, {}, accessToken),
           sb(`task_files?task_id=eq.${tid}&stage_type=eq.qa_approved&is_latest=eq.true&limit=1`, {}, accessToken),
-          sb("users?role=eq.admin&is_active=eq.true&limit=1", {}, accessToken),
+          sb("users?role=eq.admin&is_active=eq.true&select=id,name,role&limit=1", {}, accessToken),
         ]);
         const cur = tasks[0];
         if (!cur || cur.qa_lead_id !== user.id) return errRes("Task not in your QA queue", 403);
@@ -789,7 +789,7 @@
         if (user.role !== "admin") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
         const lid = Number(JSON.parse(init.body || "{}").lead_id);
-        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true`, {}, accessToken)]);
+        const [tasks, leads] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${lid}&is_active=eq.true&select=id,name,role,lead_id,is_active`, {}, accessToken)]);
         const cur = tasks[0], lead = leads[0];
         if (!cur || cur.status !== "qa_completed" || cur.db_updated) return errRes("Only pending QA-Completed tasks can be assigned to DB Lead", 400);
         if (!lead || lead.role !== "db_team_lead") return errRes("Invalid Database Team Lead", 400);
@@ -803,7 +803,7 @@
         if (user.role !== "db_team_lead") return errRes("Only Database Team Lead can assign DB Members", 403);
         const tid = Number(m[1]);
         const mid = Number(JSON.parse(init.body || "{}").db_assignee_id);
-        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${mid}&is_active=eq.true`, {}, accessToken)]);
+        const [tasks, mems] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb(`users?id=eq.${mid}&is_active=eq.true&select=id,name,role,lead_id,is_active`, {}, accessToken)]);
         const cur = tasks[0], mem = mems[0];
         if (!cur || cur.db_lead_id !== user.id) return errRes("Task not in your DB queue", 403);
         if (!mem || mem.role !== "db_team" || mem.lead_id !== user.id) return errRes("Member does not belong to your DB team", 403);
@@ -823,7 +823,7 @@
         await sb("task_errors", { method: "POST", body: JSON.stringify({ task_id: tid, city_id: t.city_id, created_by: user.id, target_role: "team_lead_qa", comment: body.comments }) }, accessToken);
         const nextHolder = t.qa_assignee_id ? "team_lead_qa" : "qa_team_lead";
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ status: "ready_for_qa", handoff_holder: nextHolder, qa_completed_at: null, db_notes: body.comments, db_is_qa_mistake: true, qa_accuracy_pct: body.qa_accuracy_pct }) }, accessToken);
-        const qTarget = t.qa_assignee_id ? (await sb(`users?id=eq.${t.qa_assignee_id}`, {}, accessToken))[0] : (t.qa_lead_id ? (await sb(`users?id=eq.${t.qa_lead_id}`, {}, accessToken))[0] : null);
+        const qTarget = t.qa_assignee_id ? (await sb(`users?id=eq.${t.qa_assignee_id}&select=id,name,role`, {}, accessToken))[0] : (t.qa_lead_id ? (await sb(`users?id=eq.${t.qa_lead_id}&select=id,name,role`, {}, accessToken))[0] : null);
         if (qTarget) await logHandoff(tid, t.city_id, user, qTarget, t.qa_assignee_id ? "Database Member Returned to QA Member" : "Database Member Returned to QA Lead");
         return jsonRes(res[0]);
       }
@@ -839,7 +839,7 @@
         const patch = { db_updated: true, db_updated_by: user.id, db_updated_at: new Date().toISOString(), handoff_holder: "db_team_lead" };
         if (body.notes) patch.db_notes = body.notes;
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) }, accessToken);
-        const dLead = t.db_lead_id ? (await sb(`users?id=eq.${t.db_lead_id}`, {}, accessToken))[0] : (await sb("users?role=eq.db_team_lead&is_active=eq.true&limit=1", {}, accessToken))[0];
+        const dLead = t.db_lead_id ? (await sb(`users?id=eq.${t.db_lead_id}&select=id,name,role`, {}, accessToken))[0] : (await sb("users?role=eq.db_team_lead&is_active=eq.true&select=id,name,role&limit=1", {}, accessToken))[0];
         if (dLead) await logHandoff(tid, t.city_id, user, dLead, "Database Member to Database Lead");
         return jsonRes(res[0]);
       }
@@ -848,7 +848,7 @@
       if (m && method === "POST") {
         if (user.role !== "db_team_lead") return errRes("Forbidden", 403);
         const tid = Number(m[1]);
-        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb("users?role=eq.admin&is_active=eq.true&limit=1", {}, accessToken)]);
+        const [tasks, admins] = await Promise.all([sb(`update_tasks?id=eq.${tid}`, {}, accessToken), sb("users?role=eq.admin&is_active=eq.true&select=id,name,role&limit=1", {}, accessToken)]);
         const cur = tasks[0];
         if (!cur || cur.db_lead_id !== user.id) return errRes("Task not in your DB queue", 403);
         const res = await sb(`update_tasks?id=eq.${tid}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ handoff_holder: "admin" }) }, accessToken);

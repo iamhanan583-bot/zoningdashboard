@@ -411,7 +411,7 @@
           return errRes(authData.error_description || authData.msg || "Invalid email or password", 401);
         }
         const usr = await getAuthProfile(authData.access_token);
-        if (!usr) return errRes("User profile is missing or inactive in public.users", 403);
+        if (!usr) return errRes("User profile is inactive", 403);
         return jsonRes({ access_token: authData.access_token, token_type: "bearer", user: usr });
       }
 

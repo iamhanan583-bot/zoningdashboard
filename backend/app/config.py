@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     zip_max_entries: int = 5000
     zip_max_single_uncompressed_mb: int = 200
     zip_max_total_uncompressed_mb: int = 500
-    zip_max_compression_ratio: int = 100
+    zip_max_compression_ratio: int = 500
     min_password_length: int = 12
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900

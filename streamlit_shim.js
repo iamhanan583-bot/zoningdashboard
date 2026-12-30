@@ -8,7 +8,7 @@
   const ZIP_MAX_ENTRIES = 5000;
   const ZIP_MAX_SINGLE_BYTES = 200 * 1024 * 1024;
   const ZIP_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
-  const ZIP_MAX_RATIO = 100;
+  const ZIP_MAX_RATIO = 500;
   const origFetch = window.fetch.bind(window);
 
   const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;

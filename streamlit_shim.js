@@ -181,6 +181,116 @@
     return { buf, manifest, sha256: hash, size: buf.byteLength };
   }
 
+  // Zero-recompress per-city ZIP splitter: extracts ONLY one city folder's raw compressed bytes into a valid standalone .zip Blob
+  function buildCitySubZipBlob(parentBuf, entryNameSet) {
+    const view = new DataView(parentBuf);
+    const enc = new TextEncoder();
+    const dec = new TextDecoder("utf-8");
+
+    let eocd = -1;
+    for (let i = parentBuf.byteLength - 22; i >= Math.max(0, parentBuf.byteLength - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd === -1) throw new Error("Parent ZIP EOCD not found");
+
+    const totalEntries = view.getUint16(eocd + 10, true);
+    let cdOff = view.getUint32(eocd + 16, true);
+    const localParts = [];
+    const centralParts = [];
+    let outOffset = 0;
+    let outCount = 0;
+
+    for (let i = 0; i < totalEntries; i++) {
+      if (cdOff + 46 > parentBuf.byteLength || view.getUint32(cdOff, true) !== 0x02014b50) break;
+      const versionMade = view.getUint16(cdOff + 4, true);
+      const versionNeed = view.getUint16(cdOff + 6, true);
+      const method = view.getUint16(cdOff + 10, true);
+      const modTime = view.getUint16(cdOff + 12, true);
+      const modDate = view.getUint16(cdOff + 14, true);
+      const crc = view.getUint32(cdOff + 16, true);
+      const compSize = view.getUint32(cdOff + 20, true);
+      const uncompSize = view.getUint32(cdOff + 24, true);
+      const nLen = view.getUint16(cdOff + 28, true);
+      const eLen = view.getUint16(cdOff + 30, true);
+      const cLen = view.getUint16(cdOff + 32, true);
+      const extAttr = view.getUint32(cdOff + 38, true);
+      const lhOff = view.getUint32(cdOff + 42, true);
+      const entryName = dec.decode(new Uint8Array(parentBuf, cdOff + 46, nLen)).replace(/\\/g, "/");
+      cdOff += 46 + nLen + eLen + cLen;
+
+      if (!entryNameSet.has(entryName)) continue;
+      if (lhOff + 30 > parentBuf.byteLength || view.getUint32(lhOff, true) !== 0x04034b50) {
+        throw new Error(`Corrupt local header for entry: ${entryName}`);
+      }
+      const lfNameLen = view.getUint16(lhOff + 26, true);
+      const lfExtraLen = view.getUint16(lhOff + 28, true);
+      const dataStart = lhOff + 30 + lfNameLen + lfExtraLen;
+      if (dataStart + compSize > parentBuf.byteLength) {
+        throw new Error(`Truncated compressed data for entry: ${entryName}`);
+      }
+      const rawComp = new Uint8Array(parentBuf, dataStart, compSize);
+      const nameBytes = enc.encode(entryName);
+
+      // Local File Header (flag 0x0800 = UTF-8 filenames; no data descriptor needed since sizes/crc are written directly)
+      const lh = new Uint8Array(30 + nameBytes.length);
+      const lhv = new DataView(lh.buffer);
+      lhv.setUint32(0, 0x04034b50, true);
+      lhv.setUint16(4, versionNeed, true);
+      lhv.setUint16(6, 0x0800, true);
+      lhv.setUint16(8, method, true);
+      lhv.setUint16(10, modTime, true);
+      lhv.setUint16(12, modDate, true);
+      lhv.setUint32(14, crc, true);
+      lhv.setUint32(18, compSize, true);
+      lhv.setUint32(22, uncompSize, true);
+      lhv.setUint16(26, nameBytes.length, true);
+      lhv.setUint16(28, 0, true);
+      lh.set(nameBytes, 30);
+
+      // Central Directory Header
+      const ch = new Uint8Array(46 + nameBytes.length);
+      const chv = new DataView(ch.buffer);
+      chv.setUint32(0, 0x02014b50, true);
+      chv.setUint16(4, versionMade, true);
+      chv.setUint16(6, versionNeed, true);
+      chv.setUint16(8, 0x0800, true);
+      chv.setUint16(10, method, true);
+      chv.setUint16(12, modTime, true);
+      chv.setUint16(14, modDate, true);
+      chv.setUint32(16, crc, true);
+      chv.setUint32(20, compSize, true);
+      chv.setUint32(24, uncompSize, true);
+      chv.setUint16(28, nameBytes.length, true);
+      chv.setUint16(30, 0, true);
+      chv.setUint16(32, 0, true);
+      chv.setUint16(34, 0, true);
+      chv.setUint16(36, 0, true);
+      chv.setUint32(38, extAttr, true);
+      chv.setUint32(42, outOffset, true);
+      ch.set(nameBytes, 46);
+
+      localParts.push(lh, rawComp);
+      centralParts.push(ch);
+      outOffset += lh.byteLength + rawComp.byteLength;
+      outCount++;
+    }
+
+    if (!outCount) throw new Error("No entries matched city folder inside parent ZIP");
+    const cdSize = centralParts.reduce((s, p) => s + p.byteLength, 0);
+    const eocdBuf = new Uint8Array(22);
+    const ev = new DataView(eocdBuf.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, outCount, true);
+    ev.setUint16(10, outCount, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, outOffset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, eocdBuf], { type: "application/zip" });
+  }
+
   function encodeObjectPath(objectPath) {
     return objectPath.split("/").map(encodeURIComponent).join("/");
   }
@@ -1084,7 +1194,8 @@
           const cityIdx = parts.findIndex((p) => /^[a-z]{2}_[a-z0-9_]+$/i.test(p));
           if (cityIdx === -1) continue;
           const folderKey = parts[cityIdx];
-          if (!byFolder[folderKey]) byFolder[folderKey] = { hasShp: false, hasGeom: false, hasZones: false };
+          if (!byFolder[folderKey]) byFolder[folderKey] = { hasShp: false, hasGeom: false, hasZones: false, entries: [] };
+          byFolder[folderKey].entries.push(entryPath);
           if (lowerParts[lowerParts.length - 1].endsWith(".shp")) byFolder[folderKey].hasShp = true;
           if (lowerParts.some((p) => p.includes("geom"))) byFolder[folderKey].hasGeom = true;
           if (lowerParts.some((p) => p.includes("zone"))) byFolder[folderKey].hasZones = true;
@@ -1112,11 +1223,12 @@
           const openTask = tasks.find((t) => matchingCities.some((c) => c.city_id === t.city_id) && !t.db_updated);
           if (!openTask) { await logExc(folderKey, "no_open_task_for_city", matchingCities[0].city_id); continue; }
 
+          const cityZipBlob = buildCitySubZipBlob(validated.buf, new Set(info.entries));
           const saved = await saveRealTaskZip({
             taskId: openTask.id,
             stageType: "original_shp",
-            originalName: zipBlob?.name || `${folderKey}.zip`,
-            zipBlob,
+            originalName: `${folderKey}.zip`,
+            zipBlob: cityZipBlob,
             uploadedBy: user.id,
             accessToken,
           });

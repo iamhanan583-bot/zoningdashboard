@@ -79,7 +79,7 @@ async function apiUpload(path, formData, boxId, totalBytes) {
       setUploadProgress(boxId, 100, totalBytes, totalBytes, "done");
       return data;
     } catch (e) {
-      setUploadProgress(boxId, 100, 0, totalBytes, "error", `Upload failed: ${e.message}`);
+      setUploadProgress(boxId, 100, 0, totalBytes, "error", "Upload failed");
       throw e;
     } finally {
       window.__onUploadProgress = null;
@@ -110,11 +110,11 @@ async function apiUpload(path, formData, boxId, totalBytes) {
       const msg = data?.detail
         ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))
         : (xhr.statusText || "Upload failed");
-      setUploadProgress(boxId, 100, 0, totalBytes, "error", `Upload failed: ${msg}`);
+      setUploadProgress(boxId, 100, 0, totalBytes, "error", "Upload failed");
       reject(new Error(msg));
     };
     xhr.onerror = () => {
-      setUploadProgress(boxId, 100, 0, totalBytes, "error", "Upload failed: Network error");
+      setUploadProgress(boxId, 100, 0, totalBytes, "error", "Upload failed");
       reject(new Error("Network error during upload"));
     };
     xhr.send(formData);

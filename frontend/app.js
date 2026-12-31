@@ -34,6 +34,93 @@ const ROLE_PORTAL_TITLES = {
   db_team: "ZONING DATA WORKFLOW — DATABASE TEAM PORTAL",
 };
 
+function _fmtMb(bytes) {
+  return (Math.max(0, Number(bytes || 0)) / (1024 * 1024)).toFixed(1);
+}
+
+function setUploadProgress(boxId, pct, loaded, total, state = "active", customText = "") {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  const label = box.querySelector('[data-role="label"]');
+  const bar = box.querySelector('[data-role="bar"]');
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  box.classList.remove("hidden");
+  if (bar) {
+    bar.style.width = `${clamped}%`;
+    bar.classList.remove("bg-blue-600", "bg-emerald-600", "bg-red-600");
+    bar.classList.add(state === "done" ? "bg-emerald-600" : state === "error" ? "bg-red-600" : "bg-blue-600");
+  }
+  if (label) {
+    label.classList.remove("text-slate-600", "text-emerald-700", "text-red-600");
+    label.classList.add(state === "done" ? "text-emerald-700" : state === "error" ? "text-red-600" : "text-slate-600");
+    if (customText) {
+      label.textContent = customText;
+    } else if (state === "done") {
+      label.textContent = total > 0 ? `Uploaded 100% (${_fmtMb(total)} / ${_fmtMb(total)} MB)` : "Uploaded 100%";
+    } else if (state === "error") {
+      label.textContent = "Upload failed";
+    } else {
+      label.textContent = total > 0
+        ? `Uploading... ${clamped}% (${_fmtMb(loaded)} / ${_fmtMb(total)} MB)`
+        : `Uploading... ${clamped}%`;
+    }
+  }
+}
+
+async function apiUpload(path, formData, boxId, totalBytes) {
+  setUploadProgress(boxId, 0, 0, totalBytes, "active");
+  // If running under Streamlit/Supabase shim, hook real byte/city progress callback
+  if (window.__SB_CFG__) {
+    window.__onUploadProgress = (pct, loaded, total, text) => {
+      setUploadProgress(boxId, pct, loaded, total || totalBytes, "active", text || "");
+    };
+    try {
+      const data = await apiFetch(path, { method: "POST", body: formData });
+      setUploadProgress(boxId, 100, totalBytes, totalBytes, "done");
+      return data;
+    } catch (e) {
+      setUploadProgress(boxId, 100, 0, totalBytes, "error", `Upload failed: ${e.message}`);
+      throw e;
+    } finally {
+      window.__onUploadProgress = null;
+    }
+  }
+  // FastAPI backend: real XMLHttpRequest upload progress
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API}${path}`);
+    if (TOKEN) xhr.setRequestHeader("Authorization", `Bearer ${TOKEN}`);
+    xhr.upload.onprogress = (ev) => {
+      const tot = ev.lengthComputable ? ev.total : totalBytes;
+      const pct = tot > 0 ? (ev.loaded / tot) * 100 : 50;
+      setUploadProgress(boxId, pct, ev.loaded, tot, "active");
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText || "null"); } catch (_) {}
+      if (xhr.status === 401) {
+        logout();
+        setUploadProgress(boxId, 100, 0, totalBytes, "error", "Session expired");
+        return reject(new Error("Session expired"));
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        setUploadProgress(boxId, 100, totalBytes, totalBytes, "done");
+        return resolve(data);
+      }
+      const msg = data?.detail
+        ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))
+        : (xhr.statusText || "Upload failed");
+      setUploadProgress(boxId, 100, 0, totalBytes, "error", `Upload failed: ${msg}`);
+      reject(new Error(msg));
+    };
+    xhr.onerror = () => {
+      setUploadProgress(boxId, 100, 0, totalBytes, "error", "Upload failed: Network error");
+      reject(new Error("Network error during upload"));
+    };
+    xhr.send(formData);
+  });
+}
+
 async function apiFetch(path, options = {}) {
   const headers = options.headers || {};
   if (TOKEN) headers["Authorization"] = `Bearer ${TOKEN}`;
@@ -1246,7 +1333,7 @@ document.getElementById("btn-qa-approve").onclick = async () => {
   fd.append("mistakes_notes", vals.qa_mistakes_notes);
 
   try {
-    await apiFetch(`/api/tasks/${ACTIVE_QA_TASK_ID}/qa-approve`, { method: "POST", body: fd });
+    await apiUpload(`/api/tasks/${ACTIVE_QA_TASK_ID}/qa-approve`, fd, "upload-progress-qa", uploadBlob.size || 0);
     closeQAReviewModal();
     refreshAll();
   } catch (e) {
@@ -1526,7 +1613,7 @@ document.getElementById("btn-confirm-upload").onclick = async () => {
     fd.append("applied_zones", String(Math.max(0, Number(document.getElementById("upload-applied-zones").value || 0))));
   }
   try {
-    await apiFetch(`/api/tasks/${taskId}/${PENDING_UPLOAD_CONTEXT.endpoint}`, { method: "POST", body: fd });
+    await apiUpload(`/api/tasks/${taskId}/${PENDING_UPLOAD_CONTEXT.endpoint}`, fd, "upload-progress-task", uploadBlob.size || 0);
     closeUploadModal();
     refreshAll();
   } catch (e) {
@@ -1837,7 +1924,7 @@ document.getElementById("btn-upload-master").onclick = async () => {
   const fd = new FormData();
   fd.append("file", f);
   try {
-    const res = await apiFetch("/api/cities/import-master", { method: "POST", body: fd });
+    const res = await apiUpload("/api/cities/import-master", fd, "upload-progress-master", f.size || 0);
     alert(`Master cities imported/updated: ${res.imported_or_updated}`);
     refreshAll();
   } catch (e) {
@@ -1853,7 +1940,7 @@ document.getElementById("btn-upload-monthly").onclick = async () => {
   fd.append("reporting_month", month);
   fd.append("file", f);
   try {
-    const res = await apiFetch("/api/imports/monthly-csv", { method: "POST", body: fd });
+    const res = await apiUpload("/api/imports/monthly-csv", fd, "upload-progress-monthly", f.size || 0);
     alert(`Created ${res.tasks_created} tasks, flagged ${res.flagged_count} rows.`);
     refreshAll();
   } catch (e) {
@@ -1883,7 +1970,7 @@ document.getElementById("btn-upload-shp").onclick = async () => {
     fd.append("applied_zones", String(Math.max(0, Number(document.getElementById("upload-applied-zones").value || 0))));
   }
   try {
-    const res = await apiFetch("/api/imports/shp-package", { method: "POST", body: fd });
+    const res = await apiUpload("/api/imports/shp-package", fd, "upload-progress-shp", uploadBlob.size || 0);
     alert(`Matched: ${res.matched.length}, Flagged: ${res.flagged.length}, Skipped duplicates: ${res.skipped_duplicates.length}`);
     refreshAll();
   } catch (e) {

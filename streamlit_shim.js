@@ -296,7 +296,39 @@
   }
 
   async function storageUpload(objectPath, arrayBuffer, accessToken) {
-    const r = await origFetch(`${SB_URL}/storage/v1/object/${encodeURIComponent(SB_BUCKET)}/${encodeObjectPath(objectPath)}`, {
+    const url = `${SB_URL}/storage/v1/object/${encodeURIComponent(SB_BUCKET)}/${encodeObjectPath(objectPath)}`;
+    const total = arrayBuffer.byteLength || 0;
+    if (typeof XMLHttpRequest === "function") {
+      await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", url);
+        xhr.setRequestHeader("apikey", SB_ANON_KEY);
+        xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+        xhr.setRequestHeader("Content-Type", "application/zip");
+        xhr.setRequestHeader("x-upsert", "false");
+        xhr.upload.onprogress = (ev) => {
+          const tot = ev.lengthComputable ? ev.total : total;
+          const pct = tot > 0 ? Math.round((ev.loaded / tot) * 100) : 50;
+          if (typeof window.__onUploadProgress === "function") {
+            window.__onUploadProgress(pct, ev.loaded, tot);
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            if (typeof window.__onUploadProgress === "function") {
+              window.__onUploadProgress(100, total, total);
+            }
+            resolve();
+          } else {
+            reject(new Error(`Storage upload failed (${xhr.status}): ${xhr.responseText || xhr.statusText}`));
+          }
+        };
+        xhr.onerror = () => reject(new Error("Storage upload failed: Network error"));
+        xhr.send(arrayBuffer);
+      });
+      return;
+    }
+    const r = await origFetch(url, {
       method: "POST",
       headers: {
         apikey: SB_ANON_KEY,
@@ -1213,7 +1245,14 @@
           flagged.push(folderKey);
           await sb("exceptions_log", { method: "POST", body: JSON.stringify({ source_type: "shp_folder_scan", reference_id: refId, raw_identifier: folderKey, error_reason: reason }) }, accessToken);
         };
-        for (const [folderKey, info] of Object.entries(byFolder)) {
+        const entries = Object.entries(byFolder);
+        let doneIdx = 0;
+        for (const [folderKey, info] of entries) {
+          doneIdx++;
+          if (typeof window.__onUploadProgress === "function") {
+            const pct = Math.round(((doneIdx - 1) / Math.max(1, entries.length)) * 100);
+            window.__onUploadProgress(pct, doneIdx - 1, entries.length, `Uploading... ${pct}% (${folderKey} — ${doneIdx}/${entries.length})`);
+          }
           if (!info.hasShp) { await logExc(folderKey, "missing_shp_file"); continue; }
           const segs = folderKey.split("_");
           const st = segs[0].toUpperCase();

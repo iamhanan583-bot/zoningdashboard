@@ -303,6 +303,12 @@
             <h3 class="font-bold text-slate-800">1. Import Master Cities</h3>
             <p class="text-xs text-slate-500">CSV with City ID, City Name, County, State</p>
             <input id="master-csv-file" type="file" accept=".csv" class="text-xs w-full" />
+            <div id="upload-progress-master" class="hidden space-y-1">
+              <div class="text-[11px] font-medium text-slate-600" data-role="label">Uploading... 0%</div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div class="h-full bg-blue-600 rounded-full transition-all duration-150" data-role="bar" style="width:0%"></div>
+              </div>
+            </div>
             <button id="btn-upload-master" class="w-full py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg">Upload Master CSV</button>
           </div>
           <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
@@ -310,6 +316,12 @@
             <p class="text-xs text-slate-500">CSV with City ID, City Name, County, State (optional: Overlay)</p>
             <input id="monthly-csv-month" type="month" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg" />
             <input id="monthly-csv-file" type="file" accept=".csv" class="text-xs w-full" />
+            <div id="upload-progress-monthly" class="hidden space-y-1">
+              <div class="text-[11px] font-medium text-slate-600" data-role="label">Uploading... 0%</div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div class="h-full bg-blue-600 rounded-full transition-all duration-150" data-role="bar" style="width:0%"></div>
+              </div>
+            </div>
             <button id="btn-upload-monthly" class="w-full py-2 text-xs font-semibold bg-red-600 text-white rounded-lg">Create Monthly Tasks</button>
           </div>
           <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
@@ -317,6 +329,12 @@
             <p class="text-xs text-slate-500">Select a ZIP containing <code>STATE_CITY</code> subfolders (or select folder directly).</p>
             <input id="shp-zip-file" type="file" accept=".zip" class="text-xs w-full" />
             <input id="shp-folder-dir" type="file" webkitdirectory directory multiple class="text-xs w-full" />
+            <div id="upload-progress-shp" class="hidden space-y-1">
+              <div class="text-[11px] font-medium text-slate-600" data-role="label">Uploading... 0%</div>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div class="h-full bg-blue-600 rounded-full transition-all duration-150" data-role="bar" style="width:0%"></div>
+              </div>
+            </div>
             <button id="btn-upload-shp" class="w-full py-2 text-xs font-semibold bg-purple-700 text-white rounded-lg">Scan &amp; Match SHP</button>
           </div>
         </div>
@@ -451,6 +469,12 @@
           <label class="block text-xs font-bold text-amber-900">Multiple open tasks found — select the exact task:</label>
           <select id="modal-task-select" class="w-full px-2 py-1.5 text-xs border border-amber-300 rounded bg-white"></select>
         </div>
+        <div id="upload-progress-task" class="hidden space-y-1">
+          <div class="text-[11px] font-medium text-slate-600" data-role="label">Uploading... 0%</div>
+          <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+            <div class="h-full bg-blue-600 rounded-full transition-all duration-150" data-role="bar" style="width:0%"></div>
+          </div>
+        </div>
         <div id="modal-upload-error" class="hidden text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2"></div>
         <div class="flex justify-end gap-2 pt-2">
           <button onclick="closeUploadModal()" class="px-4 py-2 text-xs font-semibold bg-slate-200 rounded-lg">Cancel</button>
@@ -504,6 +528,12 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input id="qa-upload-dir" type="file" webkitdirectory directory multiple class="text-xs w-full border rounded p-2" />
             <input id="qa-upload-zip" type="file" accept=".zip" class="text-xs w-full border rounded p-2" />
+          </div>
+        </div>
+        <div id="upload-progress-qa" class="hidden space-y-1">
+          <div class="text-[11px] font-medium text-slate-600" data-role="label">Uploading... 0%</div>
+          <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+            <div class="h-full bg-blue-600 rounded-full transition-all duration-150" data-role="bar" style="width:0%"></div>
           </div>
         </div>
         <div id="qa-modal-error" class="hidden text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2"></div>
